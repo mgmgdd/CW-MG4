@@ -196,7 +196,7 @@ private fun MainPage(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = "CarWith 增强 · MG4",
+                title = "CarWith易连·MG4",
                 actions = {
                     // 右上角汉堡菜单（miuix 官方 OverlayIconDropdownMenu）
                     OverlayIconDropdownMenu(

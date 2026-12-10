@@ -7,7 +7,7 @@ import io.github.libxposed.api.XposedModuleInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * CarWith 增强 · MG4 —— LSPosed 模块入口
+ * CarWith易连·MG4 —— LSPosed 模块入口
  *
  * 目标：com.miui.carlink 4.0.14（仅主进程）
  * 功能：①手机投屏卡片 ②极简/镜像切换 ③经典卡片桌面图标(可开关) ④地图DPI放大(可调) ⑤车机截屏按钮
