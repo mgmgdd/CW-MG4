@@ -124,7 +124,14 @@ object HookInstaller {
                 hasMethod(c, "q", 0, "Z")
         }
         if (i3 != null) {
-            for (name in listOf("i", "p", "q", "r")) {
+            // 2026-12-10 修正：只改 q()，不要改 i/p/r。
+            // 依据：4.0.14 的 a3.q() 被 CustomCardViewModel.d() 调用，
+            //       4.0.23 的 i3.q() 被 CustomCardViewModel.e() 调用，位置一一对应。
+            // i() 被 MiuiEmbeddingDisplay / UCarActivityManagerService 调用（全屏/嵌入显示），
+            // p() 被 BeforeThirdAppEmptyActivity 调用（启动前处理），
+            // r() 是 q() 的下层基础开关（46 处调用）。
+            // 把 i/p/r 一起改 false 会导致「卡片能显示但点击进不了全屏」。
+            for (name in listOf("q")) {
                 val m = findMethod(i3, name, 0, "Z") ?: continue
                 module.hook(m)
                     .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
