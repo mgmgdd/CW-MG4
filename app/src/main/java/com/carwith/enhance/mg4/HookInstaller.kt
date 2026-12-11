@@ -85,6 +85,7 @@ object HookInstaller {
         hookCaptureScreen(module, classLoader)
         hookCastFps(module, classLoader, castFps)
         hookScreenshotFix(module, classLoader)
+        hookForceFullScreen(module, classLoader)
 
         log("install done")
     }
@@ -596,6 +597,36 @@ object HookInstaller {
             if (ok) return c
         }
         return null
+    }
+
+    // ========== 9. 强制全屏：点经典卡片桌面时走横屏全屏，而不是竖屏小窗 ==========
+    // 2026-12-11：4.0.14 与 4.0.23 的启动分发代码完全一致（实测逐条比对
+    // FloatingWindCastWrapper.G / d.S / d.R / i3.a / a3.a / negotiator 常量），
+    // 所以「升级导致」的假设不成立；实际差异在车机端记住的 show_mode 与启动参数。
+    // G(II) 第二个参数是 displayMode：
+    //   0 = PORTRAIT_WINDOW   1 = LANDSCAPE_WINDOW
+    //   2 = PORTRAIT_FULLSCREEN   3 = LANDSCAPE_FULLSCREEN
+    // 这里把该参数强制改成 3（横屏全屏）。对本来就是全屏的启动无影响。
+    private fun hookForceFullScreen(module: XposedModule, cl: ClassLoader) {
+        val clazz = findClass(cl, "com.carwith.launcher.surface.FloatingWindCastWrapper") ?: run {
+            log("FAIL FloatingWindCastWrapper not found")
+            return
+        }
+        val method = findMethod(clazz, "G", 2, "V") ?: run {
+            log("FAIL FloatingWindCastWrapper.G(II)V not found")
+            return
+        }
+        module.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+            .intercept { chain ->
+                val args = chain.args
+                if (args != null && args.size >= 2 && args[1] != 3) {
+                    log("force_fullscreen: displayMode ${args[1]} -> 3")
+                    args[1] = 3
+                }
+                chain.proceed()
+            }
+        log("OK hooked FloatingWindCastWrapper.G(II) -> displayMode 3")
     }
 
     private fun hasMethod(clazz: Class<*>, name: String, paramCount: Int, ret: String?): Boolean {
