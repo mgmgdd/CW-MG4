@@ -18,8 +18,8 @@ android {
         applicationId = "com.carwith.enhance.mg4"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.7.2"
+        versionCode = 10
+        versionName = "2.7.3"
 
         ndk {
             // 只保留真机 ABI，排除 x86/x86_64 模拟器库

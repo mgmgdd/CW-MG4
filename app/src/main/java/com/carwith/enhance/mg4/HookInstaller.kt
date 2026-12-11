@@ -85,7 +85,7 @@ object HookInstaller {
         hookCaptureScreen(module, classLoader)
         hookCastFps(module, classLoader, castFps)
         hookScreenshotFix(module, classLoader)
-        hookForceFullScreen(module, classLoader)
+        hookFullscreenV3(module, classLoader)
 
         log("install done")
     }
@@ -599,34 +599,117 @@ object HookInstaller {
         return null
     }
 
-    // ========== 9. 强制全屏：点经典卡片桌面时走横屏全屏，而不是竖屏小窗 ==========
-    // 2026-12-11：4.0.14 与 4.0.23 的启动分发代码完全一致（实测逐条比对
-    // FloatingWindCastWrapper.G / d.S / d.R / i3.a / a3.a / negotiator 常量），
-    // 所以「升级导致」的假设不成立；实际差异在车机端记住的 show_mode 与启动参数。
-    // G(II) 第二个参数是 displayMode：
-    //   0 = PORTRAIT_WINDOW   1 = LANDSCAPE_WINDOW
-    //   2 = PORTRAIT_FULLSCREEN   3 = LANDSCAPE_FULLSCREEN
-    // 这里把该参数强制改成 3（横屏全屏）。对本来就是全屏的启动无影响。
-    private fun hookForceFullScreen(module: XposedModule, cl: ClassLoader) {
-        val clazz = findClass(cl, "com.carwith.launcher.surface.FloatingWindCastWrapper") ?: run {
-            log("FAIL FloatingWindCastWrapper not found")
-            return
-        }
-        val method = findMethod(clazz, "G", 2, "V") ?: run {
-            log("FAIL FloatingWindCastWrapper.G(II)V not found")
-            return
-        }
-        module.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-            .intercept { chain ->
-                val args = chain.args
-                if (args != null && args.size >= 2 && args[1] != 3) {
-                    log("force_fullscreen: displayMode ${args[1]} -> 3")
-                    args[1] = 3
+    // ========== 9. v2.7.3 诊断包：经典卡片桌面 -> 全屏（只读探测） ==========
+    // v2.7.2 强制 displayMode=3 实车无效。2026-12-11 两个子代理 dex 分析结论：
+    //   displayMode 在真正 manager(d.X/a.e0) 里只判 0/1，从不判 2/3，不是布局决定项。
+    //   1) 上行能力位：negotiator.a.<init> 里 mSupportWorkModes=1805(0x70D=1|4|8|256|512|1024)，
+    //      经 negotiator.a.h(a)I -> ClientKeyNegotiator.A -> UCarProto$AuthRequest.setWorkModes 上报。
+    //   2) 本地降级：com.carwith.launcher.surface.d.X 读 m2/a.i:Z(isRestartSimpleLauncher)，
+    //      为真时 "simple-fullscreen -> simple-window" 降级成小窗。
+    //   3) appId: 10 -> c.S(MirrWindCastMgr)，11 -> d.X(PrivacyWindCastMgr)。
+    // 本版不改任何行为，只把真实值落到 Download/CarWith-MG4-diag.txt，等装车实测后
+    // 再精确 hook，避免默认极简小窗被一起改掉。
+    private fun hookFullscreenV3(module: XposedModule, cl: ClassLoader) {
+        // --- 1. G(II)：点卡片/连车机时进哪个 appId、传什么 displayMode ---
+        val fw = findClass(cl, "com.carwith.launcher.surface.FloatingWindCastWrapper")
+        val g = fw?.let { findMethod(it, "G", 2, "V") }
+        if (g != null) {
+            module.hook(g)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val a = chain.args
+                    if (a != null && a.size >= 2) diag("G(II): appId=${a[0]} displayMode=${a[1]}")
+                    chain.proceed()
                 }
-                chain.proceed()
+            log("OK hook G(II) [diag]")
+        } else {
+            log("FAIL FloatingWindCastWrapper.G(II) not found")
+        }
+
+        // --- 2. d.X(II)：PrivacyWindCastMgr 分派，看 displayMode 真实取值 ---
+        val surf = findClass(cl, "com.carwith.launcher.surface.d")
+        val dx = surf?.let { findMethod(it, "X", 2, "V") }
+        if (dx != null) {
+            module.hook(dx)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val a = chain.args
+                    if (a != null && a.size >= 2) diag("d.X(II): appId=${a[0]} displayMode=${a[1]}")
+                    chain.proceed()
+                }
+            log("OK hook d.X(II) [diag]")
+        } else {
+            log("FAIL surface.d.X(II) not found")
+        }
+
+        // --- 3. 上行能力位：negotiator.a.h(a)I 真实值 ---
+        val neg = findClass(cl, "com.miui.carlink.castfwk.negotiator.a")
+        val h = neg?.let { findMethod(it, "h", 1, "I") }
+        if (h != null) {
+            module.hook(h)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val r = chain.proceed()
+                    if (r is Int) diag("negotiator.a.h: workModes=$r (0x${Integer.toHexString(r)})")
+                    r
+                }
+            log("OK hook negotiator.a.h [diag]")
+        } else {
+            log("FAIL negotiator.a.h not found")
+        }
+
+        // --- 4. i3 能力位（4.0.23 才有；4.0.9 类名不同，找不到就跳过）---
+        val i3 = findClassByFeature(cl, listOf("com.carwith.common.utils.i3")) { c ->
+            hasMethod(c, "e", 0, c.name) && hasMethod(c, "p", 0, "Z") && hasMethod(c, "r", 0, "Z")
+        }
+        if (i3 != null) {
+            for (n in listOf("p", "r", "o", "q")) {
+                val m = findMethod(i3, n, 0, "Z") ?: continue
+                module.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val v = chain.proceed()
+                        diag("i3.$n()=$v")
+                        v
+                    }
             }
-        log("OK hooked FloatingWindCastWrapper.G(II) -> displayMode 3")
+            log("OK hook i3.p/r/o/q [diag]")
+        } else {
+            log("i3 not found (diag) - 4.0.9 或无此开关，跳过")
+        }
+
+        // --- 5. m2/a.d()Z：isRestartSimpleLauncher 真实值 ---
+        val m2 = findClass(cl, "m2.a")
+        val d = m2?.let { findMethod(it, "d", 0, "Z") }
+        if (d != null) {
+            module.hook(d)
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val v = chain.proceed()
+                    diag("m2/a.d()(isRestartSimpleLauncher)=$v")
+                    v
+                }
+            log("OK hook m2.a.d [diag]")
+        } else {
+            log("FAIL m2.a.d not found")
+        }
+    }
+
+    // 诊断文件：/sdcard/Download/CarWith-MG4-diag.txt（每次启动截断重写）
+    private val diagInit = AtomicBoolean(false)
+
+    private fun diag(msg: String) {
+        log("DIAG $msg")
+        try {
+            val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
+            if (diagInit.compareAndSet(false, true)) {
+                f.parentFile?.mkdirs()
+                f.writeText("CarWith-MG4 diag ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}\n", Charsets.UTF_8)
+            }
+            f.appendText(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + msg + "\n", Charsets.UTF_8)
+        } catch (t: Throwable) {
+            log("diag write fail: $t")
+        }
     }
 
     private fun hasMethod(clazz: Class<*>, name: String, paramCount: Int, ret: String?): Boolean {
