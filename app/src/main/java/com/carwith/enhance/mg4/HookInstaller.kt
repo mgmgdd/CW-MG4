@@ -608,37 +608,35 @@ object HookInstaller {
     // 修复：只对 appId==12 直接调用全屏通道 b.T(12,displayMode)（public static；实测其内部只启动
     //   全屏 app surface，经 carwith.launcher.ams.a.Z / p6.e.m，不触发手机镜像），
     //   其余 appId 10(镜像)/11(默认小窗) 原样放行，默认极简小窗完全不受影响。
+    // 点「经典卡片桌面」(appId=12) 出全屏经典桌面。
+    // 实测反馈：v2.7.4 走 b.T 会闪「应用流转加载中」后失败退回；而手动点车机卡片「全屏」按钮能全屏，
+    // 且 displayMode=0 时 d.X 走 PORTRAIT_WINDOW（经典桌面竖着塞进小窗，比例错）。
+    // 结论：正确出口是让 d.X(12) 用 displayMode=1 的 LANDSCAPE_FULLSCREEN(mode3) 横屏全屏，
+    //   G(12,1) 内部会把 displayMode 清成 0，所以改在最终出口 d.X 上兜底。
+    // 修复：hook d.X(II)：appId==12 时把 displayMode 强制为 1 再 proceed；
+    //   不介入 G（避免「应用流转加载中」闪退），appId 10/11 一律放行，默认极简小窗不受影响。
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
-        val fw = findClass(cl, "com.carwith.launcher.surface.FloatingWindCastWrapper")
-        val g = fw?.let { findMethod(it, "G", 2, "V") }
-        val bCls = findClass(cl, "com.carwith.launcher.surface.b")
-        val t = bCls?.let { findMethod(it, "T", 2, "V") }
-        if (g == null || t == null) {
-            log("FAIL classic-fullscreen: G=${g != null} b.T=${t != null}")
+        val d = findClass(cl, "com.carwith.launcher.surface.d")
+        val x = d?.let { findMethod(it, "X", 2, "V") }
+        if (x == null) {
+            log("FAIL classic-fullscreen: d.X not found")
             return
         }
-        module.hook(g)
+        module.hook(x)
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val a = chain.args
                 val appId = (a?.getOrNull(0) as? Int) ?: -1
                 if (appId == 12 && a != null) {
-                    val dm0 = (a[1] as? Int) ?: 1
-                    val dm = if (dm0 == 0) 1 else dm0   // d.X 语义里 1=全屏；0 会被当窗口
-                    log("G(12) -> force b.T fullscreen, displayMode=$dm")
-                    try {
-                        // b.T 是 public static (II)V，直接反射调用全屏通道；不改全局 i3 能力位、不拉镜像
-                        t.invoke(null, a[0], dm)
-                    } catch (e: Throwable) {
-                        log("b.T invoke fail: $e")
+                    val dm0 = (a[1] as? Int) ?: 0
+                    if (dm0 != 1) {
+                        log("d.X(12) displayMode $dm0 -> 1 (landscape fullscreen)")
+                        a[1] = 1
                     }
-                    // 返回非 proceed，跳过 G 原有的错误路由（d.X 小窗）
-                    null
-                } else {
-                    chain.proceed()
                 }
+                chain.proceed()
             }
-        log("OK hook classic-fullscreen (G appId==12 -> b.T)")
+        log("OK hook classic-fullscreen (d.X appId==12 -> displayMode=1)")
     }
 
     private fun hasMethod(clazz: Class<*>, name: String, paramCount: Int, ret: String?): Boolean {
