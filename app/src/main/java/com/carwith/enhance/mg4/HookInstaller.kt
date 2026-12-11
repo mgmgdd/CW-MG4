@@ -85,7 +85,7 @@ object HookInstaller {
         hookCaptureScreen(module, classLoader)
         hookCastFps(module, classLoader, castFps)
         hookScreenshotFix(module, classLoader)
-        hookFullscreenV3(module, classLoader)
+        hookClassicFullscreen(module, classLoader)
 
         log("install done")
     }
@@ -599,117 +599,46 @@ object HookInstaller {
         return null
     }
 
-    // ========== 9. v2.7.3 诊断包：经典卡片桌面 -> 全屏（只读探测） ==========
-    // v2.7.2 强制 displayMode=3 实车无效。2026-12-11 两个子代理 dex 分析结论：
-    //   displayMode 在真正 manager(d.X/a.e0) 里只判 0/1，从不判 2/3，不是布局决定项。
-    //   1) 上行能力位：negotiator.a.<init> 里 mSupportWorkModes=1805(0x70D=1|4|8|256|512|1024)，
-    //      经 negotiator.a.h(a)I -> ClientKeyNegotiator.A -> UCarProto$AuthRequest.setWorkModes 上报。
-    //   2) 本地降级：com.carwith.launcher.surface.d.X 读 m2/a.i:Z(isRestartSimpleLauncher)，
-    //      为真时 "simple-fullscreen -> simple-window" 降级成小窗。
-    //   3) appId: 10 -> c.S(MirrWindCastMgr)，11 -> d.X(PrivacyWindCastMgr)。
-    // 本版不改任何行为，只把真实值落到 Download/CarWith-MG4-diag.txt，等装车实测后
-    // 再精确 hook，避免默认极简小窗被一起改掉。
-    private fun hookFullscreenV3(module: XposedModule, cl: ClassLoader) {
-        // --- 1. G(II)：点卡片/连车机时进哪个 appId、传什么 displayMode ---
+    // ========== 9. v2.7.4 经典卡片桌面 -> 全屏（只对 appId==12 生效） ==========
+    // 根因（2026-12-11 装车日志实测 + dex 静态实测，CarWith 4.0.23）：
+    //   连车机默认极简小窗时 G(11,0) 会调 i3.x(0x200)，把本地能力位从 0x70D 覆盖成只剩 512，
+    //   丢失全屏位 bit4/bit8。用户点「经典卡片桌面」= G(12,1)：G 对 appId==12 既不刷新能力位、
+    //   也不重置 mCurMode（仍=11），于是 i3.i()(a&4)==false 不走全屏通道 b.T，又因 o1/j.a(经典)==true
+    //   把 displayMode 1->0，最终落到 d.X(12,0) 隐私小窗，表现为「点了进不去全屏只剩小窗」。
+    // 修复：只对 appId==12 直接调用全屏通道 b.T(12,displayMode)（public static；实测其内部只启动
+    //   全屏 app surface，经 carwith.launcher.ams.a.Z / p6.e.m，不触发手机镜像），
+    //   其余 appId 10(镜像)/11(默认小窗) 原样放行，默认极简小窗完全不受影响。
+    private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
         val fw = findClass(cl, "com.carwith.launcher.surface.FloatingWindCastWrapper")
         val g = fw?.let { findMethod(it, "G", 2, "V") }
-        if (g != null) {
-            module.hook(g)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val a = chain.args
-                    if (a != null && a.size >= 2) diag("G(II): appId=${a[0]} displayMode=${a[1]}")
-                    chain.proceed()
-                }
-            log("OK hook G(II) [diag]")
-        } else {
-            log("FAIL FloatingWindCastWrapper.G(II) not found")
+        val bCls = findClass(cl, "com.carwith.launcher.surface.b")
+        val t = bCls?.let { findMethod(it, "T", 2, "V") }
+        if (g == null || t == null) {
+            log("FAIL classic-fullscreen: G=${g != null} b.T=${t != null}")
+            return
         }
-
-        // --- 2. d.X(II)：PrivacyWindCastMgr 分派，看 displayMode 真实取值 ---
-        val surf = findClass(cl, "com.carwith.launcher.surface.d")
-        val dx = surf?.let { findMethod(it, "X", 2, "V") }
-        if (dx != null) {
-            module.hook(dx)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val a = chain.args
-                    if (a != null && a.size >= 2) diag("d.X(II): appId=${a[0]} displayMode=${a[1]}")
-                    chain.proceed()
-                }
-            log("OK hook d.X(II) [diag]")
-        } else {
-            log("FAIL surface.d.X(II) not found")
-        }
-
-        // --- 3. 上行能力位：negotiator.a.h(a)I 真实值 ---
-        val neg = findClass(cl, "com.miui.carlink.castfwk.negotiator.a")
-        val h = neg?.let { findMethod(it, "h", 1, "I") }
-        if (h != null) {
-            module.hook(h)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val r = chain.proceed()
-                    if (r is Int) diag("negotiator.a.h: workModes=$r (0x${Integer.toHexString(r)})")
-                    r
-                }
-            log("OK hook negotiator.a.h [diag]")
-        } else {
-            log("FAIL negotiator.a.h not found")
-        }
-
-        // --- 4. i3 能力位（4.0.23 才有；4.0.9 类名不同，找不到就跳过）---
-        val i3 = findClassByFeature(cl, listOf("com.carwith.common.utils.i3")) { c ->
-            hasMethod(c, "e", 0, c.name) && hasMethod(c, "p", 0, "Z") && hasMethod(c, "r", 0, "Z")
-        }
-        if (i3 != null) {
-            for (n in listOf("p", "r", "o", "q")) {
-                val m = findMethod(i3, n, 0, "Z") ?: continue
-                module.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                    .intercept { chain ->
-                        val v = chain.proceed()
-                        diag("i3.$n()=$v")
-                        v
+        module.hook(g)
+            .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+            .intercept { chain ->
+                val a = chain.args
+                val appId = (a?.getOrNull(0) as? Int) ?: -1
+                if (appId == 12 && a != null) {
+                    val dm0 = (a[1] as? Int) ?: 1
+                    val dm = if (dm0 == 0) 1 else dm0   // d.X 语义里 1=全屏；0 会被当窗口
+                    log("G(12) -> force b.T fullscreen, displayMode=$dm")
+                    try {
+                        // b.T 是 public static (II)V，直接反射调用全屏通道；不改全局 i3 能力位、不拉镜像
+                        t.invoke(null, a[0], dm)
+                    } catch (e: Throwable) {
+                        log("b.T invoke fail: $e")
                     }
-            }
-            log("OK hook i3.p/r/o/q [diag]")
-        } else {
-            log("i3 not found (diag) - 4.0.9 或无此开关，跳过")
-        }
-
-        // --- 5. m2/a.d()Z：isRestartSimpleLauncher 真实值 ---
-        val m2 = findClass(cl, "m2.a")
-        val d = m2?.let { findMethod(it, "d", 0, "Z") }
-        if (d != null) {
-            module.hook(d)
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val v = chain.proceed()
-                    diag("m2/a.d()(isRestartSimpleLauncher)=$v")
-                    v
+                    // 返回非 proceed，跳过 G 原有的错误路由（d.X 小窗）
+                    null
+                } else {
+                    chain.proceed()
                 }
-            log("OK hook m2.a.d [diag]")
-        } else {
-            log("FAIL m2.a.d not found")
-        }
-    }
-
-    // 诊断文件：/sdcard/Download/CarWith-MG4-diag.txt（每次启动截断重写）
-    private val diagInit = AtomicBoolean(false)
-
-    private fun diag(msg: String) {
-        log("DIAG $msg")
-        try {
-            val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
-            if (diagInit.compareAndSet(false, true)) {
-                f.parentFile?.mkdirs()
-                f.writeText("CarWith-MG4 diag ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}\n", Charsets.UTF_8)
             }
-            f.appendText(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + msg + "\n", Charsets.UTF_8)
-        } catch (t: Throwable) {
-            log("diag write fail: $t")
-        }
+        log("OK hook classic-fullscreen (G appId==12 -> b.T)")
     }
 
     private fun hasMethod(clazz: Class<*>, name: String, paramCount: Int, ret: String?): Boolean {
