@@ -620,6 +620,24 @@ object HookInstaller {
     //   appId=10（高德镜像）能进全屏，说明 12 走同一路径被拒。
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
         val diag = diagInit()
+        // v2.7.10：只记录 G(II) 这个投屏入口，确定点经典时到底有没有走到这里
+        try {
+            val gc = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
+            val gm = gc.getDeclaredMethod(
+                "G",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            ).also { it.isAccessible = true }
+            module.hook(gm).intercept { chain ->
+                val id = chain.args?.getOrNull(0) as? Int ?: -1
+                val cdm = chain.args?.getOrNull(1) as? Int ?: -1
+                dlog(diag, "G(II): appId=$id displayMode=$cdm")
+                chain.proceed()
+            }
+            dlog(diag, "OK hook G")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook G: " + t)
+        }
         val d = findClass(cl, "com.carwith.launcher.surface.d")
         val x = d?.let { findMethod(it, "X", 2, "V") }
         if (x == null) {
