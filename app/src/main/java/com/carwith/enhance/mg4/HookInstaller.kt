@@ -733,6 +733,12 @@ object HookInstaller {
                 dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
                 if (appId == 12) {
                     classicPending = true
+                    // v2.7.20 复查修复：v2.7.5 的「displayMode 0 -> 1」在 v2.7.14 重构时丢失，
+                    // 导致 12 始终以 dm=0 进入，落竖屏窗口。这里补回。
+                    if (a != null && a.size >= 2 && dm0 == 0) {
+                        a[1] = 1
+                        dlog(diag, "d.X(12) displayMode 0 -> 1 (landscape fullscreen)")
+                    }
                     dlog(diag, "d.X(12) classicPending=true")
                 }
                 try {
@@ -786,6 +792,23 @@ object HookInstaller {
                 chain.proceed()
             }
             dlog(diag, "OK hook m2.a.v (12 -> 11)")
+            // v2.7.20：真正的开关在 d.X 0x018b —— windCastModeSwitch = (m2.a.j() != 归一化appId)。
+            // 11 成功时字段 a=0 → true → 进 0x021e 做显示切换（建虚拟屏 + PrivacyWindDispController.h(dm)）；
+            // 12 进来时字段 a=11、12 又被归一化成 11 → false → 整段显示切换被跳过。
+            // 点经典期间让 j() 读到 0，复现 11 成功时的条件。
+            try {
+                val jm = ma.getDeclaredMethod("j").also { it.isAccessible = true }
+                module.hook(jm).intercept { chain ->
+                    val v = chain.proceed() as Int
+                    if (classicPending && v != 0) {
+                        dlog(diag, "m2.a.j() " + v + " -> 0 (trigger windCastModeSwitch)")
+                        0
+                    } else v
+                }
+                dlog(diag, "OK hook m2.a.j (classic -> 0)")
+            } catch (t: Throwable) {
+                dlog(diag, "FAIL hook m2.a.j: " + t)
+            }
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook m2.a.v: " + t)
         }
@@ -825,15 +848,10 @@ object HookInstaller {
             module.hook(im).intercept { chain ->
                 val id = chain.args?.getOrNull(0) as? Int ?: -1
                 val r = chain.proceed()
-                // v2.7.19：日志证明「补真实包名」帮了倒忙——包名非空让 d.X(12) 走 0x02c5
-                // → q5.d.k 发现「应用已在显示上运行」→ d.a0() 直接返回，什么都不拉。
-                // 而 appId=11 之所以能全屏，正是因为它的包名为空 → 走 0x0411 → startActivity 59。
-                // 所以点经典期间把 12 的包名也变成空串，让它和 11 走同一条全屏路径。
-                if (id == 12) {
-                    val rp = classicPending
-                    dlog(diag, "FWW.i(12) = [" + r + "] pending=" + rp)
-                    if (rp) return@intercept ""
-                }
+                // v2.7.20 复查撤回：v2.7.19 的「点经典时返回空串」无效——0x0411 分支要求
+                // v7==j()(=11)，点经典时恰好成立，会跳到 0x0455，而那里 n.d("com.miui.carlink")
+                // 判定 CarWith 自己已在车机屏上 → isAppRunningOnDisplay → d.a0() 退出，殊途同归。
+                if (id == 12) dlog(diag, "FWW.i(12) = [" + r + "] (read-only)")
                 r
             }
             dlog(diag, "OK hook FWW.i (12 -> 真实经典包名)")
@@ -859,7 +877,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.19 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.20 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
