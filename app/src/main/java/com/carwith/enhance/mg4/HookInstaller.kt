@@ -707,6 +707,36 @@ object HookInstaller {
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook FWW.i: " + t)
         }
+        // v2.7.9：日志证明 d.X(12) 走的是 d.Y(12) —— 它只显示“应用流转加载中”的 loading 视图，不启动 App；
+        // 真正的启动在 q5.d.k。这里把 d.Y(12) 替换成直接把 CarWith 自己全屏投上车机。
+        try {
+            val dcl = cl.loadClass("com.carwith.launcher.surface.d")
+            val ym = dcl.getDeclaredMethod("Y", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            module.hook(ym).intercept { chain ->
+                val id = chain.args?.getOrNull(0) as? Int ?: -1
+                if (id == 12) {
+                    dlog(diag, "d.Y(12) -> q5.d.k start full")
+                    try {
+                        val fww = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
+                        val ctx = fww.getDeclaredField("n").also { it.isAccessible = true }.get(null)
+                        val kc = cl.loadClass("q5.d")
+                        kc.getDeclaredMethod(
+                            "k",
+                            android.content.Context::class.java,
+                            String::class.java,
+                            Boolean::class.javaPrimitiveType
+                        ).also { it.isAccessible = true }.invoke(null, ctx, "com.miui.carlink", true)
+                        dlog(diag, "d.Y(12) start invoked")
+                    } catch (e: Throwable) {
+                        dlog(diag, "d.Y(12) start FAIL: " + e)
+                    }
+                    null
+                } else chain.proceed()
+            }
+            dlog(diag, "OK hook d.Y")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook d.Y: " + t)
+        }
     }
 
     /** 诊断日志：每次进程启动截断重写 */
