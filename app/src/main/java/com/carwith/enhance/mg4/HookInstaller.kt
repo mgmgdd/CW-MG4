@@ -691,22 +691,11 @@ object HookInstaller {
                 val a = chain.args
                 val appId = (a?.getOrNull(0) as? Int) ?: -1
                 val dm0 = (a?.getOrNull(1) as? Int) ?: -1
-                if (appId != 12) classicPending = false
                 dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
                 if (appId == 12 && a != null) {
-                    classicPending = true
-                    val g = try {
-                        val mc = cl.loadClass("m2.a")
-                        val inst = mc.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
-                        mc.getDeclaredMethod("g").also { it.isAccessible = true }.invoke(inst) as Int
-                    } catch (e: Throwable) { -1 }
-                    val h = try {
-                        val mc = cl.loadClass("m2.a")
-                        val inst = mc.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
-                        mc.getDeclaredMethod("h").also { it.isAccessible = true }.invoke(inst) as String
-                    } catch (e: Throwable) { "" }
-                    dlog(diag, "d.X(12) pending classic: g=" + g + " h=" + h)
-                    if (dm0 != 1) a[1] = 1
+                    dlog(diag, "d.X(12) -> rewrite to d.X(11,1) classic fullscreen")
+                    a[0] = 11
+                    a[1] = 1
                 }
                 chain.proceed()
             }
@@ -785,27 +774,8 @@ object HookInstaller {
             val dcl = cl.loadClass("com.carwith.launcher.surface.d")
             val ym = dcl.getDeclaredMethod("Y", Int::class.javaPrimitiveType).also { it.isAccessible = true }
             module.hook(ym).intercept { chain ->
-                val dmArg = chain.args?.getOrNull(0) as? Int ?: -1
-                if (classicPending) {
-                    classicPending = false
-                    dlog(diag, "d.Y(pending classic, dm=" + dmArg + ") -> q5.d.k start full")
-                    try {
-                        val fww = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
-                        val ctx = fww.getDeclaredField("n").also { it.isAccessible = true }.get(null)
-                        val kc = cl.loadClass("q5.d")
-                        val pkg = classicPkg ?: "com.miui.carlink"
-                        kc.getDeclaredMethod(
-                            "k",
-                            android.content.Context::class.java,
-                            String::class.java,
-                            Boolean::class.javaPrimitiveType
-                        ).also { it.isAccessible = true }.invoke(null, ctx, pkg, true)
-                        dlog(diag, "d.Y(12) start invoked pkg=" + pkg)
-                    } catch (e: Throwable) {
-                        dlog(diag, "d.Y(12) start FAIL: " + e)
-                    }
-                    null
-                } else chain.proceed()
+                dlog(diag, "d.Y dm=" + (chain.args?.getOrNull(0) as? Int ?: -1) + " (classicPending=" + classicPending + ")")
+                chain.proceed()
             }
             dlog(diag, "OK hook d.Y")
         } catch (t: Throwable) {
@@ -817,7 +787,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.6 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.14 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
