@@ -825,7 +825,15 @@ object HookInstaller {
             module.hook(im).intercept { chain ->
                 val id = chain.args?.getOrNull(0) as? Int ?: -1
                 val r = chain.proceed()
-                if (id == 12) dlog(diag, "FWW.i(12) = [" + r + "] (read-only)")
+                // v2.7.19：日志证明「补真实包名」帮了倒忙——包名非空让 d.X(12) 走 0x02c5
+                // → q5.d.k 发现「应用已在显示上运行」→ d.a0() 直接返回，什么都不拉。
+                // 而 appId=11 之所以能全屏，正是因为它的包名为空 → 走 0x0411 → startActivity 59。
+                // 所以点经典期间把 12 的包名也变成空串，让它和 11 走同一条全屏路径。
+                if (id == 12) {
+                    val rp = classicPending
+                    dlog(diag, "FWW.i(12) = [" + r + "] pending=" + rp)
+                    if (rp) return@intercept ""
+                }
                 r
             }
             dlog(diag, "OK hook FWW.i (12 -> 真实经典包名)")
@@ -851,7 +859,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.18 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.19 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
