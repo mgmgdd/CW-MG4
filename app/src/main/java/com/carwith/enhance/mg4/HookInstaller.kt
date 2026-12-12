@@ -658,6 +658,38 @@ object HookInstaller {
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook m2.a.v: " + t)
         }
+        // v2.7.7：q5.d.k(ctx, pkg, fullscreen) 是 d.X 在“经典桌面包名非空”分支真正启动的那一步，
+        // 第三个布尔参数就是 fullscreen；d.X 传的是 windCastModeSwitch（c1 路径下恒 0），所以 App 被
+        // 以非全屏拉起。这里只在“上一次启动应用==12(经典桌面)”且传 false 时改成 true，其它 App 不动。
+        val readPreAppId: () -> Int = {
+            try {
+                val ma = cl.loadClass("m2.a")
+                val inst = ma.getDeclaredMethod("c").invoke(null)
+                (ma.getDeclaredMethod("g").invoke(inst) as? Int) ?: -1
+            } catch (t: Throwable) { -1 }
+        }
+        try {
+            val dcl = cl.loadClass("q5.d")
+            val km = dcl.getDeclaredMethod(
+                "k",
+                android.content.Context::class.java,
+                String::class.java,
+                Boolean::class.javaPrimitiveType
+            ).also { it.isAccessible = true }
+            module.hook(km).intercept { chain ->
+                val bo = chain.args?.getOrNull(2) as? Boolean ?: false
+                val g = readPreAppId()
+                dlog(diag, "q5.d.k pkg=" + chain.args?.getOrNull(1) + " full=" + bo + " preAppId=" + g)
+                if (!bo && g == 12) {
+                    dlog(diag, "q5.d.k force full=true (classic desktop)")
+                    chain.args?.let { it[2] = true }
+                }
+                chain.proceed()
+            }
+            dlog(diag, "OK hook q5.d.k (classic force fullscreen)")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook q5.d.k: " + t)
+        }
     }
 
     /** 诊断日志：每次进程启动截断重写 */
