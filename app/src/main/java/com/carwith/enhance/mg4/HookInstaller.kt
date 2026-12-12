@@ -690,6 +690,23 @@ object HookInstaller {
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook q5.d.k: " + t)
         }
+        // v2.7.8：经典桌面(12)在 AppWhiteItem 里没有包名映射，FWW.i(12) 返回 ""，导致 d.X 拿空包名
+        // 走到 q5.d.k 后立刻 return（点了没反应）。把 12 的包名补成 CarWith 自身 com.miui.carlink，
+        // 让它以“把自己投到车机全屏”的方式显示经典桌面（不启动外部 App、不镜像手机屏）。
+        try {
+            val fww = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
+            val im = fww.getDeclaredMethod("i", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            module.hook(im).intercept { chain ->
+                val id = chain.args?.getOrNull(0) as? Int ?: -1
+                if (id == 12) {
+                    dlog(diag, "FWW.i 12 -> com.miui.carlink")
+                    "com.miui.carlink"
+                } else chain.proceed()
+            }
+            dlog(diag, "OK hook FWW.i (12 -> com.miui.carlink)")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook FWW.i: " + t)
+        }
     }
 
     /** 诊断日志：每次进程启动截断重写 */
