@@ -38,6 +38,9 @@ object HookInstaller {
     /** v2.7.11：点经典图标时 y3.c.e 传进来的真实包名，供 FWW.i(12) 使用 */
     @Volatile
     private var classicPkg: String? = null
+    /** v2.7.13：d.X(12) 已进入、等待 d.Y 那一刻，用真实启动替换 loading */
+    @Volatile
+    private var classicPending: Boolean = false
 
     private const val TAG = "CarWith-MG4"
 
@@ -688,10 +691,22 @@ object HookInstaller {
                 val a = chain.args
                 val appId = (a?.getOrNull(0) as? Int) ?: -1
                 val dm0 = (a?.getOrNull(1) as? Int) ?: -1
+                if (appId != 12) classicPending = false
                 dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
-                if (appId == 12 && a != null && dm0 != 1) {
-                    dlog(diag, "d.X(12) displayMode " + dm0 + " -> 1 (landscape fullscreen)")
-                    a[1] = 1
+                if (appId == 12 && a != null) {
+                    classicPending = true
+                    val g = try {
+                        val mc = cl.loadClass("m2.a")
+                        val inst = mc.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
+                        mc.getDeclaredMethod("g").also { it.isAccessible = true }.invoke(inst) as Int
+                    } catch (e: Throwable) { -1 }
+                    val h = try {
+                        val mc = cl.loadClass("m2.a")
+                        val inst = mc.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
+                        mc.getDeclaredMethod("h").also { it.isAccessible = true }.invoke(inst) as String
+                    } catch (e: Throwable) { "" }
+                    dlog(diag, "d.X(12) pending classic: g=" + g + " h=" + h)
+                    if (dm0 != 1) a[1] = 1
                 }
                 chain.proceed()
             }
@@ -770,9 +785,10 @@ object HookInstaller {
             val dcl = cl.loadClass("com.carwith.launcher.surface.d")
             val ym = dcl.getDeclaredMethod("Y", Int::class.javaPrimitiveType).also { it.isAccessible = true }
             module.hook(ym).intercept { chain ->
-                val id = chain.args?.getOrNull(0) as? Int ?: -1
-                if (id == 12) {
-                    dlog(diag, "d.Y(12) -> q5.d.k start full")
+                val dmArg = chain.args?.getOrNull(0) as? Int ?: -1
+                if (classicPending) {
+                    classicPending = false
+                    dlog(diag, "d.Y(pending classic, dm=" + dmArg + ") -> q5.d.k start full")
                     try {
                         val fww = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
                         val ctx = fww.getDeclaredField("n").also { it.isAccessible = true }.get(null)
