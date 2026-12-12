@@ -693,11 +693,44 @@ object HookInstaller {
                 val dm0 = (a?.getOrNull(1) as? Int) ?: -1
                 dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
                 if (appId == 12) {
-                    dlog(diag, "d.X(12) observed (read-only)")
+                    classicPending = true
+                    dlog(diag, "d.X(12) classicPending=true")
                 }
-                chain.proceed()
+                try {
+                    chain.proceed()
+                } finally {
+                    classicPending = false
+                }
             }
         dlog(diag, "OK hook classic-fullscreen (d.X appId==12 -> displayMode=1)")
+        // v2.7.16：d.X(12,0) 原生被 “pause -> resume” 提前 return：
+        //   0x010d: if (l.c() && m2.a.g()==v1 && lastDisplayMode==displayMode) { 发 resume; return }
+        // 点经典时 l.c() 为真（小窗已暂停）、g()==11、两个 displayMode 都是 0，于是直接返回，
+        // 后面的 q5.d.k / d.a0() 全都到不了。只在 d.X(12) 执行期间让 l.c() 返回 false，跳过这一提前返回。
+        try {
+            val lc = cl.loadClass("com.miui.carlink.databus.l")
+            val cm = lc.getDeclaredMethod("c").also { it.isAccessible = true }
+            module.hook(cm).intercept { chain ->
+                if (classicPending) {
+                    dlog(diag, "l.c() -> false (bypass pause->resume for classic)")
+                    false
+                } else chain.proceed()
+            }
+            dlog(diag, "OK hook l.c")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook l.c: " + t)
+        }
+        try {
+            val dCls = d ?: throw IllegalStateException("d class not found")
+            val a0 = dCls.getDeclaredMethod("a0").also { it.isAccessible = true }
+            module.hook(a0).intercept { chain ->
+                dlog(diag, "d.a0() called (goBackAll to home)")
+                chain.proceed()
+            }
+            dlog(diag, "OK hook d.a0")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook d.a0: " + t)
+        }
         // c1：绕开 d.X 的 invalid appId 门槛——把 m2.a.v(I) 实参 12 写成 11。
         // 只改“上一次风窗模式”这一个整数，不动 appId / 包名 / 启动 Activity；
         // d.X 随后 v7=j()=11 放行，落到 0x0532 LANDSCAPE_FULLSCREEN 全屏。
@@ -775,7 +808,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.15 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.16 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
