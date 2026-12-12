@@ -634,7 +634,14 @@ object HookInstaller {
             module.hook(gm).intercept { chain ->
                 val id = chain.args?.getOrNull(0) as? Int ?: -1
                 val cdm = chain.args?.getOrNull(1) as? Int ?: -1
-                dlog(diag, "G(II): appId=$id displayMode=$cdm")
+                val st = try {
+                    Throwable().stackTrace.take(9).joinToString(" <- ") {
+                        it.className.substringAfterLast('.') + "#" + it.methodName + ":" + it.lineNumber
+                    }
+                } catch (_: Throwable) {
+                    ""
+                }
+                dlog(diag, "G(II): appId=$id displayMode=$cdm stack=" + st)
                 chain.proceed()
             }
             dlog(diag, "OK hook G")
