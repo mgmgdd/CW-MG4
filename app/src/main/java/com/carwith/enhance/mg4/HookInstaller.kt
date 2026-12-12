@@ -692,10 +692,8 @@ object HookInstaller {
                 val appId = (a?.getOrNull(0) as? Int) ?: -1
                 val dm0 = (a?.getOrNull(1) as? Int) ?: -1
                 dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
-                if (appId == 12 && a != null) {
-                    dlog(diag, "d.X(12) -> rewrite to d.X(11,1) classic fullscreen")
-                    a[0] = 11
-                    a[1] = 1
+                if (appId == 12) {
+                    dlog(diag, "d.X(12) observed (read-only)")
                 }
                 chain.proceed()
             }
@@ -708,10 +706,7 @@ object HookInstaller {
             val vm = ma.getDeclaredMethod("v", Int::class.javaPrimitiveType).also { it.isAccessible = true }
             module.hook(vm).intercept { chain ->
                 val v = chain.args?.getOrNull(0) as? Int ?: -1
-                if (v == 12) {
-                    dlog(diag, "m2.a.v 12 -> 11 (bypass d.X invalid appId)")
-                    chain.args?.let { it[0] = 11 }
-                }
+                if (v == 12) dlog(diag, "m2.a.v(12) observed (read-only)")
                 chain.proceed()
             }
             dlog(diag, "OK hook m2.a.v (12 -> 11)")
@@ -738,12 +733,7 @@ object HookInstaller {
             ).also { it.isAccessible = true }
             module.hook(km).intercept { chain ->
                 val bo = chain.args?.getOrNull(2) as? Boolean ?: false
-                val g = readPreAppId()
-                dlog(diag, "q5.d.k pkg=" + chain.args?.getOrNull(1) + " full=" + bo + " preAppId=" + g)
-                if (!bo && g == 12) {
-                    dlog(diag, "q5.d.k force full=true (classic desktop)")
-                    chain.args?.let { it[2] = true }
-                }
+                dlog(diag, "q5.d.k pkg=" + chain.args?.getOrNull(1) + " full=" + bo + " preAppId=" + readPreAppId())
                 chain.proceed()
             }
             dlog(diag, "OK hook q5.d.k (classic force fullscreen)")
@@ -758,11 +748,9 @@ object HookInstaller {
             val im = fww.getDeclaredMethod("i", Int::class.javaPrimitiveType).also { it.isAccessible = true }
             module.hook(im).intercept { chain ->
                 val id = chain.args?.getOrNull(0) as? Int ?: -1
-                if (id == 12) {
-                    val p = classicPkg ?: "com.miui.carlink"
-                    dlog(diag, "FWW.i 12 -> " + p)
-                    p
-                } else chain.proceed()
+                val r = chain.proceed()
+                if (id == 12) dlog(diag, "FWW.i(12) = [" + r + "] (read-only)")
+                r
             }
             dlog(diag, "OK hook FWW.i (12 -> 真实经典包名)")
         } catch (t: Throwable) {
@@ -787,7 +775,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.14 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.15 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
