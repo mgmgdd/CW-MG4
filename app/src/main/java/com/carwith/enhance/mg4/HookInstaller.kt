@@ -698,6 +698,10 @@ object HookInstaller {
                 }
                 try {
                     chain.proceed()
+                    if (appId == 12) dlog(diag, "d.X(12) returned normally")
+                } catch (t: Throwable) {
+                    if (appId == 12) dlog(diag, "d.X(12) threw: " + t)
+                    throw t
                 } finally {
                     classicPending = false
                 }
@@ -808,7 +812,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.16 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.17 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
