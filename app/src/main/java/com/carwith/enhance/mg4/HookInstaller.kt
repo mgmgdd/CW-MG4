@@ -42,6 +42,10 @@ object HookInstaller {
     @Volatile
     private var classicPending: Boolean = false
 
+    /** v2.7.21：classicPending 期间 m2.a.j() 的读取次数，用于区分归一化与开关判定 */
+    @Volatile
+    private var classicJReads: Int = 0
+
     private const val TAG = "CarWith-MG4"
 
     // 三个 AtomicBoolean 标志位（核心机制，照搬 v2.5.0）
@@ -733,6 +737,7 @@ object HookInstaller {
                 dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
                 if (appId == 12) {
                     classicPending = true
+                    classicJReads = 0
                     // v2.7.20 复查修复：v2.7.5 的「displayMode 0 -> 1」在 v2.7.14 重构时丢失，
                     // 导致 12 始终以 dm=0 进入，落竖屏窗口。这里补回。
                     if (a != null && a.size >= 2 && dm0 == 0) {
@@ -761,7 +766,7 @@ object HookInstaller {
             val cm = lc.getDeclaredMethod("c").also { it.isAccessible = true }
             module.hook(cm).intercept { chain ->
                 if (classicPending) {
-                    dlog(diag, "l.c() -> false (bypass pause->resume for classic)")
+                    if (classicJReads <= 3) dlog(diag, "l.c() -> false (bypass pause->resume for classic)")
                     false
                 } else chain.proceed()
             }
@@ -800,12 +805,22 @@ object HookInstaller {
                 val jm = ma.getDeclaredMethod("j").also { it.isAccessible = true }
                 module.hook(jm).intercept { chain ->
                     val v = chain.proceed() as Int
-                    if (classicPending && v != 0) {
-                        dlog(diag, "m2.a.j() " + v + " -> 0 (trigger windCastModeSwitch)")
-                        0
+                    // v2.7.21：j() 在 d.X 里被读多次——0x00ac 归一化 appId（必须拿到真实 11）、
+                    // 0x018b windCastModeSwitch 判定（要改成 0）。全局返回 0 会让
+                    // 「correct appId [12] to [0]」→ invalid appId 直接 return（实测日志证实）。
+                    // 只放行第一次（归一化），之后的读取才伪装成 0。
+                    if (classicPending) {
+                        classicJReads++
+                        if (classicJReads == 1) {
+                            dlog(diag, "m2.a.j() first read = " + v + " (normalize, keep)")
+                            v
+                        } else {
+                            dlog(diag, "m2.a.j() #" + classicJReads + " " + v + " -> 0 (windCastModeSwitch)")
+                            0
+                        }
                     } else v
                 }
-                dlog(diag, "OK hook m2.a.j (classic -> 0)")
+                dlog(diag, "OK hook m2.a.j (classic: first=real, rest=0)")
             } catch (t: Throwable) {
                 dlog(diag, "FAIL hook m2.a.j: " + t)
             }
@@ -877,7 +892,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.20 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.21 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
