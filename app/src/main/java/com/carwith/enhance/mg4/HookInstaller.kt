@@ -913,13 +913,15 @@ object HookInstaller {
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook d.Y: " + t)
         }
+        // v2.7.25：阻止 G(II) 把 displayMode 清成 0（无日志，明天直接用）
+        hookDisplayModeReset(module, cl)
     }
 
     /** 诊断日志：每次进程启动截断重写 */
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.24 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.25 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
@@ -946,6 +948,24 @@ object HookInstaller {
         (c.getDeclaredMethod("j").also { it.isAccessible = true }.invoke(inst) as Int)
     } catch (t: Throwable) {
         -9999
+    }
+
+    /**
+     * v2.7.25：hook o1.j.a(String)，对 com.miui.carlink 返回 false。
+     * 新版 G(II) 新增：if (o1.j.a(FWW.i(appId))) displayMode = 0
+     * 这导致点经典(12)时 displayMode 从 1 被清成 0，最终只给窗口不给全屏。
+     * 旧版 4.0.14 没有这段清零逻辑。这里阻止它对 carlink 生效。
+     */
+    private fun hookDisplayModeReset(module: XposedModule, cl: ClassLoader) {
+        try {
+            val o1j = cl.loadClass("o1.j")
+            val am = o1j.getDeclaredMethod("a", String::class.java).also { it.isAccessible = true }
+            module.hook(am).intercept { chain ->
+                val pkg = chain.args?.getOrNull(0) as? String ?: ""
+                if (pkg == "com.miui.carlink") false else chain.proceed()
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun hasMethod(clazz: Class<*>, name: String, paramCount: Int, ret: String?): Boolean {
