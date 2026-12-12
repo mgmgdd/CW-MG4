@@ -626,6 +626,45 @@ object HookInstaller {
     //   appId=10（高德镜像）能进全屏，说明 12 走同一路径被拒。
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
         val diag = diagInit()
+        // v2.7.18：接管 CarWith 自己的日志器 w1（tag=PrivacyWindCastMgr），
+        // 把 d.X 原生执行路径完整落到 diag：invalid appId / displayModeSwitch /
+        // simple-startapp / start App. / pause -> resume 等每一步都看得见。只读，不改行为。
+        try {
+            val w1 = cl.loadClass("com.carwith.common.utils.w1")
+            val two = arrayOf("e", "B", "h", "g", "j", "A")
+            for (n in two) {
+                try {
+                    val m = w1.getDeclaredMethod(n, String::class.java, String::class.java)
+                        .also { it.isAccessible = true }
+                    module.hook(m).intercept { chain ->
+                        val tag = chain.args?.getOrNull(0) as? String ?: ""
+                        if (tag == "PrivacyWindCastMgr") {
+                            dlog(diag, "w1.$n: " + (chain.args?.getOrNull(1) as? String ?: ""))
+                        }
+                        chain.proceed()
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            for (n in arrayOf("C", "f", "i", "k")) {
+                try {
+                    val m = w1.getDeclaredMethod(
+                        n, String::class.java, String::class.java, Throwable::class.java
+                    ).also { it.isAccessible = true }
+                    module.hook(m).intercept { chain ->
+                        val tag = chain.args?.getOrNull(0) as? String ?: ""
+                        if (tag == "PrivacyWindCastMgr") {
+                            dlog(diag, "w1.$n: " + (chain.args?.getOrNull(1) as? String ?: "") + " ex=" + (chain.args?.getOrNull(2) as? Throwable))
+                        }
+                        chain.proceed()
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            dlog(diag, "OK hook w1 logger")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook w1: " + t)
+        }
         // v2.7.10：只记录 G(II) 这个投屏入口，确定点经典时到底有没有走到这里
         try {
             val gc = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
@@ -812,7 +851,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.17 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.18 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
