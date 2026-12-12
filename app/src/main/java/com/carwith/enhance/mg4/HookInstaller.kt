@@ -35,6 +35,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *         MapConfigManager.m / f0$a.run）类名方法名均未变。
  */
 object HookInstaller {
+    /** v2.7.11：点经典图标时 y3.c.e 传进来的真实包名，供 FWW.i(12) 使用 */
+    @Volatile
+    private var classicPkg: String? = null
 
     private const val TAG = "CarWith-MG4"
 
@@ -638,6 +641,34 @@ object HookInstaller {
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook G: " + t)
         }
+        // v2.7.11：点经典图标真正走的入口是 y3.c.e(Context,String,View)。
+        // 它手里有真实包名；但 d.X(12) 用 FWW.i(12) 查包名拿到 ""，所以启动的是空壳。
+        // 这里把真实包名记下来，交给 FWW.i(12) 用。
+        try {
+            val yc = cl.loadClass("y3.c")
+            val em = yc.getDeclaredMethod(
+                "e",
+                android.content.Context::class.java,
+                String::class.java,
+                android.view.View::class.java
+            ).also { it.isAccessible = true }
+            module.hook(em).intercept { chain ->
+                val pkg = chain.args?.getOrNull(1) as? String ?: ""
+                val isClassic = try {
+                    val j = cl.loadClass("o1.j")
+                    val am = j.getDeclaredMethod("a", String::class.java).also { it.isAccessible = true }
+                    (am.invoke(null, pkg) as? Boolean) ?: false
+                } catch (_: Throwable) {
+                    false
+                }
+                dlog(diag, "y3.c.e pkg=" + pkg + " classic=" + isClassic)
+                if (isClassic) classicPkg = pkg
+                chain.proceed()
+            }
+            dlog(diag, "OK hook y3.c.e")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook y3.c.e: " + t)
+        }
         val d = findClass(cl, "com.carwith.launcher.surface.d")
         val x = d?.let { findMethod(it, "X", 2, "V") }
         if (x == null) {
@@ -717,11 +748,12 @@ object HookInstaller {
             module.hook(im).intercept { chain ->
                 val id = chain.args?.getOrNull(0) as? Int ?: -1
                 if (id == 12) {
-                    dlog(diag, "FWW.i 12 -> com.miui.carlink")
-                    "com.miui.carlink"
+                    val p = classicPkg ?: "com.miui.carlink"
+                    dlog(diag, "FWW.i 12 -> " + p)
+                    p
                 } else chain.proceed()
             }
-            dlog(diag, "OK hook FWW.i (12 -> com.miui.carlink)")
+            dlog(diag, "OK hook FWW.i (12 -> 真实经典包名)")
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook FWW.i: " + t)
         }
@@ -738,13 +770,14 @@ object HookInstaller {
                         val fww = cl.loadClass("com.carwith.launcher.surface.FloatingWindCastWrapper")
                         val ctx = fww.getDeclaredField("n").also { it.isAccessible = true }.get(null)
                         val kc = cl.loadClass("q5.d")
+                        val pkg = classicPkg ?: "com.miui.carlink"
                         kc.getDeclaredMethod(
                             "k",
                             android.content.Context::class.java,
                             String::class.java,
                             Boolean::class.javaPrimitiveType
-                        ).also { it.isAccessible = true }.invoke(null, ctx, "com.miui.carlink", true)
-                        dlog(diag, "d.Y(12) start invoked")
+                        ).also { it.isAccessible = true }.invoke(null, ctx, pkg, true)
+                        dlog(diag, "d.Y(12) start invoked pkg=" + pkg)
                     } catch (e: Throwable) {
                         dlog(diag, "d.Y(12) start FAIL: " + e)
                     }
