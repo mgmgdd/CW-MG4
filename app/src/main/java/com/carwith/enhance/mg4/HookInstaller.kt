@@ -35,17 +35,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  *         MapConfigManager.m / f0$a.run）类名方法名均未变。
  */
 object HookInstaller {
-    /** v2.7.11：点经典图标时 y3.c.e 传进来的真实包名，供 FWW.i(12) 使用 */
-    @Volatile
-    private var classicPkg: String? = null
-    /** v2.7.13：d.X(12) 已进入、等待 d.Y 那一刻，用真实启动替换 loading */
-    @Volatile
-    private var classicPending: Boolean = false
-
-    /** v2.7.21：classicPending 期间 m2.a.j() 的读取次数，用于区分归一化与开关判定 */
-    @Volatile
-    private var classicJReads: Int = 0
-
     private const val TAG = "CarWith-MG4"
 
     // 三个 AtomicBoolean 标志位（核心机制，照搬 v2.5.0）
@@ -625,49 +614,13 @@ object HookInstaller {
     //   G(12,1) 内部会把 displayMode 清成 0，所以改在最终出口 d.X 上兜底。
     // 修复：hook d.X(II)：appId==12 时把 displayMode 强制为 1 再 proceed；
     //   不介入 G（避免「应用流转加载中」闪退），appId 10/11 一律放行，默认极简小窗不受影响。
-    // v2.7.6：加最小诊断日志到 /sdcard/Download/CarWith-MG4-diag.txt，上车点一次后回传即可定位。
-    //   实测线索：字段 a = windCastModeID（由 m2.a.v(I) 写、j() 读），d.X 里非 10/11 会被判 invalid appId；
-    //   appId=10（高德镜像）能进全屏，说明 12 走同一路径被拒。
+    //   实测线索：字段 a = windCastModeID（由 m2.a.v(I) 写、j() 读），d.X 里非 10/11 会被判 invalid appId。
     /**
-     * v2.7.26：只保留「阻止 G(II) 把 displayMode 清成 0」这一条行为改动。
-     * 关闭所有诊断日志写入（不再创建 /sdcard/Download/CarWith-MG4-diag.txt），
-     * 同时撤掉 v2.7.19~v2.7.24 那些已证无效的绕过补丁，保证单变量实测。
+     * v2.7.27：只保留「阻止 G(II) 把 displayMode 清成 0」这一条行为改动。
+     * 不写任何日志文件；撤掉 v2.7.19~v2.7.24 已证无效的绕过补丁与死代码，保证单变量实测。
      */
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
         hookDisplayModeReset(module, cl)
-    }
-
-    /** 诊断日志：每次进程启动截断重写 */
-    private fun diagInit(): java.io.File? = try {
-        val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
-        f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.26 ===\n")
-        f
-    } catch (t: Throwable) {
-        null
-    }
-
-    private fun dlog(f: java.io.File?, msg: String) {
-        log(msg)
-        if (f != null) try {
-            f.appendText(nowStr() + " " + msg + "\n")
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun nowStr(): String = try {
-        java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-    } catch (t: Throwable) {
-        ""
-    }
-
-    /** 读 m2.a.j()（=windCastModeID），失败返回 -9999 */
-    private fun readWindCastMode(cl: ClassLoader): Int = try {
-        val c = cl.loadClass("m2.a")
-        val inst = c.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
-        (c.getDeclaredMethod("j").also { it.isAccessible = true }.invoke(inst) as Int)
-    } catch (t: Throwable) {
-        -9999
     }
 
     /**
