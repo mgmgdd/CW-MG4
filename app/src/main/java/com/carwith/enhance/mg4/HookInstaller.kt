@@ -615,11 +615,15 @@ object HookInstaller {
     //   G(12,1) 内部会把 displayMode 清成 0，所以改在最终出口 d.X 上兜底。
     // 修复：hook d.X(II)：appId==12 时把 displayMode 强制为 1 再 proceed；
     //   不介入 G（避免「应用流转加载中」闪退），appId 10/11 一律放行，默认极简小窗不受影响。
+    // v2.7.6：加最小诊断日志到 /sdcard/Download/CarWith-MG4-diag.txt，上车点一次后回传即可定位。
+    //   实测线索：字段 a = windCastModeID（由 m2.a.v(I) 写、j() 读），d.X 里非 10/11 会被判 invalid appId；
+    //   appId=10（高德镜像）能进全屏，说明 12 走同一路径被拒。
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
+        val diag = diagInit()
         val d = findClass(cl, "com.carwith.launcher.surface.d")
         val x = d?.let { findMethod(it, "X", 2, "V") }
         if (x == null) {
-            log("FAIL classic-fullscreen: d.X not found")
+            dlog(diag, "FAIL classic-fullscreen: d.X not found")
             return
         }
         module.hook(x)
@@ -627,16 +631,66 @@ object HookInstaller {
             .intercept { chain ->
                 val a = chain.args
                 val appId = (a?.getOrNull(0) as? Int) ?: -1
-                if (appId == 12 && a != null) {
-                    val dm0 = (a[1] as? Int) ?: 0
-                    if (dm0 != 1) {
-                        log("d.X(12) displayMode $dm0 -> 1 (landscape fullscreen)")
-                        a[1] = 1
-                    }
+                val dm0 = (a?.getOrNull(1) as? Int) ?: -1
+                dlog(diag, "d.X appId=" + appId + " dm=" + dm0 + " windCastModeID=" + readWindCastMode(cl))
+                if (appId == 12 && a != null && dm0 != 1) {
+                    dlog(diag, "d.X(12) displayMode " + dm0 + " -> 1 (landscape fullscreen)")
+                    a[1] = 1
                 }
                 chain.proceed()
             }
-        log("OK hook classic-fullscreen (d.X appId==12 -> displayMode=1)")
+        dlog(diag, "OK hook classic-fullscreen (d.X appId==12 -> displayMode=1)")
+        // c1：绕开 d.X 的 invalid appId 门槛——把 m2.a.v(I) 实参 12 写成 11。
+        // 只改“上一次风窗模式”这一个整数，不动 appId / 包名 / 启动 Activity；
+        // d.X 随后 v7=j()=11 放行，落到 0x0532 LANDSCAPE_FULLSCREEN 全屏。
+        try {
+            val ma = cl.loadClass("m2.a")
+            val vm = ma.getDeclaredMethod("v", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            module.hook(vm).intercept { chain ->
+                val v = chain.args?.getOrNull(0) as? Int ?: -1
+                if (v == 12) {
+                    dlog(diag, "m2.a.v 12 -> 11 (bypass d.X invalid appId)")
+                    chain.args?.let { it[0] = 11 }
+                }
+                chain.proceed()
+            }
+            dlog(diag, "OK hook m2.a.v (12 -> 11)")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook m2.a.v: " + t)
+        }
+    }
+
+    /** 诊断日志：每次进程启动截断重写 */
+    private fun diagInit(): java.io.File? = try {
+        val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
+        f.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        f.writeText("=== CarWith-MG4 v2.7.6 diag " + nowStr() + " ===\n")
+        f
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun dlog(f: java.io.File?, msg: String) {
+        log(msg)
+        if (f != null) try {
+            f.appendText(nowStr() + " " + msg + "\n")
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun nowStr(): String = try {
+        java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+    } catch (t: Throwable) {
+        ""
+    }
+
+    /** 读 m2.a.j()（=windCastModeID），失败返回 -9999 */
+    private fun readWindCastMode(cl: ClassLoader): Int = try {
+        val c = cl.loadClass("m2.a")
+        val inst = c.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
+        (c.getDeclaredMethod("j").also { it.isAccessible = true }.invoke(inst) as Int)
+    } catch (t: Throwable) {
+        -9999
     }
 
     private fun hasMethod(clazz: Class<*>, name: String, paramCount: Int, ret: String?): Boolean {
