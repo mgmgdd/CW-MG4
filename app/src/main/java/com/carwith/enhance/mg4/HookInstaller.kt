@@ -839,7 +839,14 @@ object HookInstaller {
             ).also { it.isAccessible = true }
             module.hook(km).intercept { chain ->
                 val bo = chain.args?.getOrNull(2) as? Boolean ?: false
-                dlog(diag, "q5.d.k pkg=" + chain.args?.getOrNull(1) + " full=" + bo + " preAppId=" + readPreAppId())
+                val pkg = chain.args?.getOrNull(1) as? String ?: ""
+                dlog(diag, "q5.d.k pkg=" + pkg + " full=" + bo + " preAppId=" + readPreAppId())
+                // v2.7.24：点经典桌面时强制全屏。windCastModeSwitch=false 导致 full=false，
+                // 即使绕过运行检查也只会非全屏启动，随后 d.a0() 回主页。
+                if (classicPending && pkg == "com.miui.carlink") {
+                    dlog(diag, "q5.d.k force full=true for classic")
+                    chain.args?.set(2, true)
+                }
                 chain.proceed()
             }
             dlog(diag, "OK hook q5.d.k (classic force fullscreen)")
@@ -912,7 +919,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.23 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.24 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
