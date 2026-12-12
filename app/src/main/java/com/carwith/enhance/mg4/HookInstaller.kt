@@ -865,6 +865,34 @@ object HookInstaller {
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook FWW.i: " + t)
         }
+        // v2.7.23：d.X 在「start App.」分支调 n.c(appId, displayId) / n.d(pkg, displayId)
+        // 判断目标是否已在车机屏上运行。CarWith 自己(com.miui.carlink)正在小窗里，
+        // 所以点经典(12)时 n.c(12, ...) 返回 true → isAppRunningOnDisplay → d.a0() 只发状态不启动。
+        // 这里在 classicPending 期间强制返回 false，让流程继续走到 q5.d.k() 真正启动全屏。
+        try {
+            val ncl = cl.loadClass("com.carwith.common.utils.n")
+            val cm = ncl.getDeclaredMethod("c", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            module.hook(cm).intercept { chain ->
+                val appId = chain.args?.getOrNull(0) as? Int ?: -1
+                val r = chain.proceed() as Boolean
+                if (classicPending && appId == 12) {
+                    dlog(diag, "n.c(12) bypass: " + r + " -> false")
+                    false
+                } else r
+            }
+            val dm = ncl.getDeclaredMethod("d", String::class.java, Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            module.hook(dm).intercept { chain ->
+                val pkg = chain.args?.getOrNull(0) as? String ?: ""
+                val r = chain.proceed() as Boolean
+                if (classicPending && pkg == "com.miui.carlink") {
+                    dlog(diag, "n.d(carlink) bypass: " + r + " -> false")
+                    false
+                } else r
+            }
+            dlog(diag, "OK hook n.c/n.d (bypass isAppRunningOnDisplay)")
+        } catch (t: Throwable) {
+            dlog(diag, "FAIL hook n.c/n.d: " + t)
+        }
         // v2.7.9：日志证明 d.X(12) 走的是 d.Y(12) —— 它只显示“应用流转加载中”的 loading 视图，不启动 App；
         // 真正的启动在 q5.d.k。这里把 d.Y(12) 替换成直接把 CarWith 自己全屏投上车机。
         try {
@@ -884,7 +912,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.22 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.23 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
