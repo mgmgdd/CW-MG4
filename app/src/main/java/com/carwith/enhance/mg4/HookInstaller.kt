@@ -793,37 +793,29 @@ object HookInstaller {
             val vm = ma.getDeclaredMethod("v", Int::class.javaPrimitiveType).also { it.isAccessible = true }
             module.hook(vm).intercept { chain ->
                 val v = chain.args?.getOrNull(0) as? Int ?: -1
-                if (v == 12) dlog(diag, "m2.a.v(12) observed (read-only)")
+                dlog(diag, "m2.a.v observed appId=" + v)
+                if (classicPending) {
+                    // v2.7.22：d.U() 自己也读 j() 并要求 ==归一化appId(11)。
+                    // 归一化（第一次读）拿到真值后，立即把字段 a 写成 11：
+                    // 之后 d.U() 的校验、windCastModeSwitch 判定全部通过，不再 invalid appId。
+                    try {
+                        val m2 = cl.loadClass("m2.a")
+                        val inst = m2.getDeclaredMethod("c").also { it.isAccessible = true }.invoke(null)
+                        val fa = m2.getDeclaredField("a").also { it.isAccessible = true }
+                        dlog(diag, "m2.a.v: field a " + fa.getInt(inst) + " -> 11 (post-normalize)")
+                        fa.setInt(inst, 11)
+                    } catch (e: Throwable) {
+                        dlog(diag, "m2.a.v set fail: " + e)
+                    }
+                }
                 chain.proceed()
             }
-            dlog(diag, "OK hook m2.a.v (12 -> 11)")
+            dlog(diag, "OK hook m2.a.v (post-normalize set a=11)")
             // v2.7.20：真正的开关在 d.X 0x018b —— windCastModeSwitch = (m2.a.j() != 归一化appId)。
             // 11 成功时字段 a=0 → true → 进 0x021e 做显示切换（建虚拟屏 + PrivacyWindDispController.h(dm)）；
             // 12 进来时字段 a=11、12 又被归一化成 11 → false → 整段显示切换被跳过。
             // 点经典期间让 j() 读到 0，复现 11 成功时的条件。
-            try {
-                val jm = ma.getDeclaredMethod("j").also { it.isAccessible = true }
-                module.hook(jm).intercept { chain ->
-                    val v = chain.proceed() as Int
-                    // v2.7.21：j() 在 d.X 里被读多次——0x00ac 归一化 appId（必须拿到真实 11）、
-                    // 0x018b windCastModeSwitch 判定（要改成 0）。全局返回 0 会让
-                    // 「correct appId [12] to [0]」→ invalid appId 直接 return（实测日志证实）。
-                    // 只放行第一次（归一化），之后的读取才伪装成 0。
-                    if (classicPending) {
-                        classicJReads++
-                        if (classicJReads == 1) {
-                            dlog(diag, "m2.a.j() first read = " + v + " (normalize, keep)")
-                            v
-                        } else {
-                            dlog(diag, "m2.a.j() #" + classicJReads + " " + v + " -> 0 (windCastModeSwitch)")
-                            0
-                        }
-                    } else v
-                }
-                dlog(diag, "OK hook m2.a.j (classic: first=real, rest=0)")
-            } catch (t: Throwable) {
-                dlog(diag, "FAIL hook m2.a.j: " + t)
-            }
+
         } catch (t: Throwable) {
             dlog(diag, "FAIL hook m2.a.v: " + t)
         }
@@ -892,7 +884,7 @@ object HookInstaller {
     private fun diagInit(): java.io.File? = try {
         val f = java.io.File("/sdcard/Download/CarWith-MG4-diag.txt")
         f.parentFile?.let { if (!it.exists()) it.mkdirs() }
-        f.writeText("=== CarWith-MG4 v2.7.21 diag " + nowStr() + " ===\n")
+        f.writeText("=== CarWith-MG4 v2.7.22 diag " + nowStr() + " ===\n")
         f
     } catch (t: Throwable) {
         null
