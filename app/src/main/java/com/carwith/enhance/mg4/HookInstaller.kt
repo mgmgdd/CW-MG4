@@ -621,6 +621,24 @@ object HookInstaller {
      */
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
         hookDisplayModeReset(module, cl)
+        hookPrivacyWindDisplayMode(module, cl)
+    }
+
+    private fun hookPrivacyWindDisplayMode(module: XposedModule, cl: ClassLoader) {
+        try {
+            val dCls = cl.loadClass("com.carwith.launcher.surface.d")
+            val x = dCls.getDeclaredMethod(
+                "X", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
+            ).also { it.isAccessible = true }
+            module.hook(x).intercept { chain ->
+                val args = chain.args
+                if (args != null && args.size >= 2 && (args[0] as Int) == 12) {
+                    args[1] = 1
+                }
+                chain.proceed()
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     /**
