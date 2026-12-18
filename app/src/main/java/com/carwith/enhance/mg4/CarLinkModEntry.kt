@@ -79,11 +79,14 @@ class CarLinkModEntry : XposedModule() {
         const val KEY_CLASSIC_CARD = "classic_card_enabled"
         const val KEY_CAST_FPS = "cast_fps"
         const val KEY_PHONE_CAST_CARD = "phone_cast_card"
+        // v2.7.29 诊断开关（默认关闭，关闭时不挂任何诊断 hook）
+        const val KEY_DIAG = "diag_enabled"
 
         // 默认值
         const val DEFAULT_DPI_SCALE = 1.3f
         const val DEFAULT_CLASSIC_CARD = true
         const val DEFAULT_CAST_FPS = -1  // -1 = 跟随 CarWith，不干预
         const val DEFAULT_PHONE_CAST_CARD = true
+        const val DEFAULT_DIAG = false
     }
 }

@@ -82,6 +82,7 @@ fun SettingsScreen() {
     var classicCard by remember { mutableStateOf(loadClassicCard()) }
     var castFps by remember { mutableStateOf(loadCastFps()) }
     var phoneCastCard by remember { mutableStateOf(loadPhoneCastCard()) }
+    var diagEnabled by remember { mutableStateOf(loadDiagEnabled()) }
     var page by remember { mutableStateOf(Page.Main) }
 
     // XposedService 是异步绑定的：绑定完成前 prefs() 返回 null，上面读到的是默认值。
@@ -99,6 +100,7 @@ fun SettingsScreen() {
                 classicCard = loadClassicCard()
                 castFps = loadCastFps()
                 phoneCastCard = loadPhoneCastCard()
+                diagEnabled = loadDiagEnabled()
             } catch (t: Throwable) {
                 // 框架异常时保持默认值，不崩溃
                 android.util.Log.w("CarWith-MG4", "reload prefs failed: ${t.message}")
@@ -137,6 +139,7 @@ fun SettingsScreen() {
                 classicCard = classicCard,
                 castFps = castFps,
                 phoneCastCard = phoneCastCard,
+                diagEnabled = diagEnabled,
                 hideIcon = hideIcon,
                 onDpiScaleChange = {
                     userEdited = true
@@ -160,6 +163,12 @@ fun SettingsScreen() {
                     phoneCastCard = it
                     savePhoneCastCard(it)
                 },
+                onDiagChange = {
+                    userEdited = true
+                    diagEnabled = it
+                    saveDiagEnabled(it)
+                },
+                onOpenDiag = { page = Page.Diag },
                 onHideIconChange = {
                     hideIcon = it
                     setIconHidden(context, it)
@@ -168,12 +177,13 @@ fun SettingsScreen() {
                 onOpenLicense = { page = Page.License }
             )
             Page.Reward -> RewardScreen(onBack = { page = Page.Main })
+            Page.Diag -> DiagScreen(onBack = { page = Page.Main })
             Page.License -> LicenseScreen(onBack = { page = Page.Main })
         }
     }
 }
 
-private enum class Page { Main, Reward, License }
+private enum class Page { Main, Reward, Diag, License }
 
 @Composable
 private fun MainPage(
@@ -182,6 +192,7 @@ private fun MainPage(
     classicCard: Boolean,
     castFps: Int,
     phoneCastCard: Boolean,
+    diagEnabled: Boolean,
     hideIcon: Boolean,
     onDpiScaleChange: (Float) -> Unit,
     onDpiScaleCommit: () -> Unit,
@@ -189,6 +200,8 @@ private fun MainPage(
     onCastFpsChange: (Int) -> Unit,
     onCastFpsCommit: () -> Unit,
     onPhoneCastCardChange: (Boolean) -> Unit,
+    onDiagChange: (Boolean) -> Unit,
+    onOpenDiag: () -> Unit,
     onHideIconChange: (Boolean) -> Unit,
     onOpenReward: () -> Unit,
     onOpenLicense: () -> Unit,
@@ -283,6 +296,25 @@ private fun MainPage(
             }
 
             Card {
+                SmallTitle(text = "诊断（仅排障用）")
+                SwitchPreference(
+                    checked = diagEnabled,
+                    onCheckedChange = { checked -> onDiagChange(checked) },
+                    title = "诊断开关",
+                    summary = if (diagEnabled) {
+                        "已开启：打开后去车里点一下经典卡片，日志写在 CarWith 私有目录。改完需重启 CarWith 生效"
+                    } else {
+                        "关闭时不做任何记录，行为与旧版一致。开启后重启 CarWith 生效"
+                    }
+                )
+                ArrowPreference(
+                    title = "查看诊断日志",
+                    summary = "最近一次记录（文件在 CarWith 私有目录 files/ 下）",
+                    onClick = { onOpenDiag() }
+                )
+            }
+
+            Card {
                 SmallTitle(text = "关于")
                 ArrowPreference(
                     title = "版本",
@@ -326,6 +358,104 @@ private fun MainPage(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 24.dp)
                 )
+            }
+        }
+    }
+}
+
+// ========== 诊断日志页（v2.7.29）==========
+
+/** 可能出现的诊断日志目录，按优先级排列（车机端 CarDiag.resolveFile 同序） */
+private val DIAG_DIRS = listOf(
+    "/storage/emulated/0/Android/data/com.miui.carlink/files",
+    "/data/data/com.miui.carlink/files",
+    "/data/local/tmp"
+)
+
+/** 找出最新的那份诊断日志；找不到返回 null */
+private fun latestDiagFile(): java.io.File? {
+    val cands = ArrayList<java.io.File>()
+    for (d in DIAG_DIRS) {
+        val dir = java.io.File(d)
+        val list = dir.listFiles { f -> f.isFile && f.name.startsWith("CarWith-MG4-diag-") } ?: continue
+        cands.addAll(list)
+    }
+    return cands.maxByOrNull { it.lastModified() }
+}
+
+@Composable
+fun DiagScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var reload by remember { mutableStateOf(0) }
+    val file = remember(reload) { latestDiagFile() }
+    val content = remember(reload, file) {
+        try {
+            file?.readText()?.takeLast(200_000) ?: ""
+        } catch (t: Throwable) {
+            "读取失败：" + t.message
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            SmallTopAppBar(
+                title = "诊断日志",
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(MiuixIcons.Back, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    // 用 ArrowPreference 刷新更稳妥，这里放个纯文字按钮
+                    IconButton(onClick = { reload++ }) {
+                        Text(
+                            text = "刷新",
+                            fontSize = 14.sp,
+                            color = if (isSystemInDarkTheme()) Color.White else Color.Black
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Card {
+                SmallTitle(text = "日志位置")
+                ArrowPreference(
+                    title = if (file != null) file.name else "没有找到日志",
+                    summary = file?.absolutePath ?: "先打开上面的「诊断开关」并重启 CarWith，再连车机点一次经典卡片",
+                    endActions = {}
+                )
+                if (file != null) {
+                    ArrowPreference(
+                        title = "复制全部日志到剪贴板",
+                        summary = "共 ${content.length} 字符",
+                        onClick = {
+                            try {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("CarWith-MG4-diag", content))
+                                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                            } catch (t: Throwable) {
+                                Toast.makeText(context, "复制失败：" + t.message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
+            }
+            if (content.isNotEmpty()) {
+                Card {
+                    SmallTitle(text = "内容")
+                    Text(
+                        text = content,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
     }
@@ -501,6 +631,18 @@ private fun loadDpiScale(): Float {
 private fun loadClassicCard(): Boolean {
     return prefs()?.getBoolean(CarLinkModEntry.KEY_CLASSIC_CARD, CarLinkModEntry.DEFAULT_CLASSIC_CARD)
         ?: CarLinkModEntry.DEFAULT_CLASSIC_CARD
+}
+
+private fun loadDiagEnabled(): Boolean {
+    return prefs()?.getBoolean(CarLinkModEntry.KEY_DIAG, CarLinkModEntry.DEFAULT_DIAG)
+        ?: CarLinkModEntry.DEFAULT_DIAG
+}
+
+/** 诊断开关同步落盘：车机端要立刻读到，异步 apply 可能不生效 */
+private fun saveDiagEnabled(value: Boolean) {
+    CarModApplication.commitPrefs { e ->
+        e.putBoolean(CarLinkModEntry.KEY_DIAG, value)
+    }
 }
 
 /** 滑块松手时同步落盘，确保退出前配置已保存（apply 是异步的，可能丢） */

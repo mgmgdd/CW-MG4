@@ -64,8 +64,10 @@ object HookInstaller {
             ?: CarLinkModEntry.DEFAULT_CAST_FPS
         val phoneCastCardEnabled = prefs?.getBoolean(CarLinkModEntry.KEY_PHONE_CAST_CARD, CarLinkModEntry.DEFAULT_PHONE_CAST_CARD)
             ?: CarLinkModEntry.DEFAULT_PHONE_CAST_CARD
+        val diagEnabled = prefs?.getBoolean(CarLinkModEntry.KEY_DIAG, CarLinkModEntry.DEFAULT_DIAG)
+            ?: CarLinkModEntry.DEFAULT_DIAG
 
-        log("install start dpi=$dpiScale classicCard=$classicCardEnabled castFps=$castFps phoneCastCard=$phoneCastCardEnabled")
+        log("install start dpi=$dpiScale classicCard=$classicCardEnabled castFps=$castFps phoneCastCard=$phoneCastCardEnabled diag=$diagEnabled")
 
         if (phoneCastCardEnabled) {
             hookMinWindowsUtilsV(module, classLoader)
@@ -85,6 +87,12 @@ object HookInstaller {
         hookCastFps(module, classLoader, castFps)
         hookScreenshotFix(module, classLoader)
         hookClassicFullscreen(module, classLoader)
+
+        // v2.7.29 诊断 hook：纯只读，开关关着一条都不挂
+        CarDiag.start(diagEnabled)
+        if (diagEnabled) {
+            hookDiag(module, classLoader)
+        }
 
         log("install done")
     }
@@ -598,6 +606,134 @@ object HookInstaller {
         return null
     }
 
+    // ========== 9b. v2.7.29 诊断（纯只读，不改任何参数与返回值） ==========
+    // 只回答三个问题：
+    //   ① 车机应用列表里到底推了哪些条目（id / label / category），「经典卡片桌面」是哪一条；
+    //   ② 点它之后车机给的是什么 appId / displayMode，走了哪条分支；
+    //   ③ 手机端四个开关位（i3.i/p/q/r/t）与三个池（一个池多少条）当时是什么状态。
+    // 全部答案落到 /storage/emulated/0/Android/data/com.miui.carlink/files/CarWith-MG4-diag-*.txt
+    // 车机端源码依据（CarWith 4.0.23）：
+    //   ControlChannel.getAllAppData() 返回 List<UCarProto$AppGeneralInfoMessage>，只含 id/label/category
+    //   sendAppList() 把它塞进 GetAppListResponse 推给车机
+    //   FWW.G(II) 是车机点应用的入口；d.X(II) 是最终出窗口/全屏的出口
+    private fun hookDiag(module: XposedModule, cl: ClassLoader) {
+        CarDiag.append("=== 诊断开始（v2.7.29，全部只读）===")
+
+        // ---- ① 应用列表上报内容 ----
+        try {
+            val cc = findClass(cl, "com.miui.carlink.databus.ControlChannel")
+            if (cc != null) {
+                val m = findMethod(cc, "getAllAppData", 0, "java.util.List")
+                if (m != null) {
+                    module.hook(m).intercept { chain ->
+                        val ret = chain.proceed()
+                        try {
+                            CarDiag.append(CarDiag.dumpList("getAllAppData() 返回池", ret))
+                        } catch (_: Throwable) {
+                        }
+                        ret
+                    }
+                    CarDiag.append("OK 已挂 getAllAppData()")
+                } else {
+                    CarDiag.append("FAIL 没找到 getAllAppData()")
+                }
+                // 池大小 + 开关位（d0 是应用池管理器）
+                val d0 = findClass(cl, "com.carwith.common.utils.d0")
+                if (d0 != null) {
+                    val vm = findMethod(d0, "v", 0, "java.util.List")
+                    if (vm != null) {
+                        module.hook(vm).intercept { chain ->
+                            val ret = chain.proceed()
+                            try {
+                                CarDiag.append(CarDiag.dumpItems("应用池 d0.v()", ret))
+                            } catch (_: Throwable) {
+                            }
+                            ret
+                        }
+                        CarDiag.append("OK 已挂 d0.v()")
+                    } else {
+                        CarDiag.append("FAIL 没找到 d0.v()")
+                    }
+                }
+            } else {
+                CarDiag.append("FAIL 没找到 ControlChannel")
+            }
+        } catch (t: Throwable) {
+            CarDiag.append("hook getAllAppData 抛异常: ${t.message}")
+        }
+
+        // ---- ② 点应用：入口 G / 出口 d.X / 显示模式 c.S ----
+        try {
+            val fww = findClassByFeature(
+                cl,
+                listOf(
+                    "com.carwith.launcher.floating.FloatingWindCastWrapper",
+                    "com.carwith.launcher.pub.floating.FloatingWindCastWrapper"
+                )
+            ) { c -> hasMethod(c, "G", 2, null) }
+            if (fww != null) {
+                val g = findMethod(fww, "G", 2, null)
+                if (g != null) {
+                    module.hook(g).setExceptionMode(XposedInterface.ExceptionMode.DEFAULT).intercept { chain ->
+                        val a = chain.args
+                        try {
+                            val id = (a?.getOrNull(0) as? Int) ?: -1
+                            val dm = (a?.getOrNull(1) as? Int) ?: -1
+                            CarDiag.append(">>> 车机点应用 FWW.G(appId=$id, displayMode=$dm) 包名=${pkgOf(cl, id)}")
+                            CarDiag.append(
+                                CarDiag.dumpSwitchSingleton(
+                                    cl, "com.carwith.common.utils.i3",
+                                    listOf("i", "p", "q", "r", "t", "o", "j", "k", "s")
+                                )
+                            )
+                        } catch (_: Throwable) {
+                        }
+                        chain.proceed()
+                    }
+                    CarDiag.append("OK 已挂 FWW.G(II)")
+                } else {
+                    CarDiag.append("FAIL 没找到 FWW.G(II)")
+                }
+            } else {
+                CarDiag.append("FAIL 没找到 FloatingWindCastWrapper（类名又漂了）")
+            }
+            val d = findClass(cl, "com.carwith.launcher.surface.d")
+            if (d != null) {
+                val x = findMethod(d, "X", 2, null)
+                if (x != null) {
+                    module.hook(x).setExceptionMode(XposedInterface.ExceptionMode.DEFAULT).intercept { chain ->
+                        try {
+                            val a = chain.args
+                            CarDiag.append("d.X(appId=${a?.getOrNull(0)}, displayMode=${a?.getOrNull(1)})（进入后）")
+                        } catch (_: Throwable) {
+                        }
+                        chain.proceed()
+                    }
+                    CarDiag.append("OK 已挂 d.X(II)")
+                }
+            }
+            val c = findClass(cl, "com.carwith.launcher.surface.c")
+            val s = if (c != null) findMethod(c, "S", 2, null) else null
+            if (s != null) {
+                module.hook(s).setExceptionMode(XposedInterface.ExceptionMode.DEFAULT).intercept { chain ->
+                    try {
+                        val a = chain.args
+                        CarDiag.append("c.S(appId=${a?.getOrNull(0)}, mode=${a?.getOrNull(1)}) 进入全屏/镜像")
+                    } catch (_: Throwable) {
+                    }
+                    chain.proceed()
+                }
+                CarDiag.append("OK 已挂 c.S(II)")
+            }
+        } catch (t: Throwable) {
+            CarDiag.append("hook FWW/d/c 抛异常: ${t.message}")
+        }
+
+        // ---- ③ 可写探测 ----
+        CarDiag.probeWritable()
+        CarDiag.append("诊断 hook 安装完毕")
+    }
+
     // ========== 9. v2.7.4 经典卡片桌面 -> 全屏（只对 appId==12 生效） ==========
     // 根因（2026-12-11 装车日志实测 + dex 静态实测，CarWith 4.0.23）：
     //   连车机默认极简小窗时 G(11,0) 会调 i3.x(0x200)，把本地能力位从 0x70D 覆盖成只剩 512，
@@ -656,6 +792,17 @@ object HookInstaller {
                 if (pkg == "com.miui.carlink") false else chain.proceed()
             }
         } catch (_: Throwable) {
+        }
+    }
+
+    /** 诊断用：把 appId 反查成包名（只读，失败返回 "?"） */
+    private fun pkgOf(cl: ClassLoader, appId: Int): String {
+        return try {
+            val fww = findClass(cl, "com.carwith.launcher.floating.FloatingWindCastWrapper") ?: return "?"
+            val i = findMethod(fww, "i", 1, "java.lang.String") ?: return "?"
+            i.invoke(null, appId) as? String ?: "?"
+        } catch (_: Throwable) {
+            "?"
         }
     }
 
