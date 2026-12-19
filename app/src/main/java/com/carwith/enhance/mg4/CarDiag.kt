@@ -21,10 +21,14 @@ object CarDiag {
 
     const val TAG = "CarWith-MG4"
 
-    /** 车机端进程工作目录能写的地方：优先 App 外部 files 目录 */
+    /** 车机端进程工作目录能写的地方：优先主人指定的 Download 目录，其次 App 外部 files */
+    private const val DIR_DOWNLOAD = "/storage/emulated/0/Download/MG4车机相关/车机日志"
     private const val DIR_EXTERNAL = "/storage/emulated/0/Android/data/com.miui.carlink/files"
     private const val DIR_INTERNAL = "/data/data/com.miui.carlink/files"
     private const val DIR_FALLBACK = "/data/local/tmp"
+
+    /** 所有候选目录，按优先级：Download > 外部files > 内部 > tmp */
+    private val DIRS = listOf(DIR_DOWNLOAD, DIR_EXTERNAL, DIR_INTERNAL, DIR_FALLBACK)
 
     private const val MAX_LINES = 200_000
 
@@ -52,7 +56,7 @@ object CarDiag {
         val target = resolveFile()
         file = target
         val header = buildString {
-            appendLine("================ CarWith-MG4 诊断日志 v2.7.29 ================")
+            appendLine("================ CarWith-MG4 诊断日志 v2.7.30 ================")
             appendLine("生成时间: ${fmt.format(Date())}")
             appendLine("进程: ${android.os.Process.myPid()}")
             append("日志文件: ${target.absolutePath}")
@@ -64,7 +68,7 @@ object CarDiag {
 
     private fun resolveFile(): File {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        for (dir in listOf(DIR_EXTERNAL, DIR_INTERNAL, DIR_FALLBACK)) {
+        for (dir in DIRS) {
             try {
                 val d = File(dir)
                 if (!d.exists()) d.mkdirs()
@@ -196,7 +200,7 @@ object CarDiag {
 
     /** 三个候选目录逐个探测可写性并记一行（只读为主，失败不影响任何功能） */
     fun probeWritable() {
-        for (dir in listOf(DIR_EXTERNAL, DIR_INTERNAL, DIR_FALLBACK)) {
+        for (dir in DIRS) {
             val r = try {
                 val d = File(dir)
                 if (!d.exists()) d.mkdirs()

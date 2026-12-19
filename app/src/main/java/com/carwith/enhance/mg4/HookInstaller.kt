@@ -697,21 +697,8 @@ object HookInstaller {
             } else {
                 CarDiag.append("FAIL 没找到 FloatingWindCastWrapper（类名又漂了）")
             }
-            val d = findClass(cl, "com.carwith.launcher.surface.d")
-            if (d != null) {
-                val x = findMethod(d, "X", 2, null)
-                if (x != null) {
-                    module.hook(x).setExceptionMode(XposedInterface.ExceptionMode.DEFAULT).intercept { chain ->
-                        try {
-                            val a = chain.args
-                            CarDiag.append("d.X(appId=${a?.getOrNull(0)}, displayMode=${a?.getOrNull(1)})（进入后）")
-                        } catch (_: Throwable) {
-                        }
-                        chain.proceed()
-                    }
-                    CarDiag.append("OK 已挂 d.X(II)")
-                }
-            }
+            // 注意：d.X(II) 的钩子统一放到 hookPrivacyWindDisplayMode 里（记录+强制同一钩子），
+            // 这里不再重复挂，否则两个钩子挂同一方法会互相覆盖，导致改参数不生效（v2.7.29 踩过）。
             val c = findClass(cl, "com.carwith.launcher.surface.c")
             val s = if (c != null) findMethod(c, "S", 2, null) else null
             if (s != null) {
@@ -758,8 +745,20 @@ object HookInstaller {
     private fun hookClassicFullscreen(module: XposedModule, cl: ClassLoader) {
         hookDisplayModeReset(module, cl)
         hookPrivacyWindDisplayMode(module, cl)
+        hookFinalDisplayMode(module, cl)
     }
 
+    // 当前正在处理的 appId。d.X 是 declared-synchronized，d.V 在同一线程内同步调用，
+    // 用 ThreadLocal 精确传递，避免其他线程的 d.V 被误强制。
+    private val curAppId = ThreadLocal<Int>()
+
+    /**
+     * v2.7.30：唯一一处 d.X(II) 钩子——既记录又强制。
+     * v2.7.29 的问题：d.X 同时被「诊断只读钩子」和「修复钩子」各挂一次，
+     * 后挂的只读钩子把先挂的改参数钩子覆盖/短路，导致 appId=12 的 displayMode 实际仍是 0。
+     * 合并成一个钩子：记录 + appId==12 时把 displayMode 0->1
+     * （d.X 内 v4==v6(1) 分支 → LANDSCAPE_FULLSCREEN，见 4.0.23 smali 段2，无 l.g() 门）。
+     */
     private fun hookPrivacyWindDisplayMode(module: XposedModule, cl: ClassLoader) {
         try {
             val dCls = cl.loadClass("com.carwith.launcher.surface.d")
@@ -768,12 +767,53 @@ object HookInstaller {
             ).also { it.isAccessible = true }
             module.hook(x).intercept { chain ->
                 val args = chain.args
-                if (args != null && args.size >= 2 && (args[0] as Int) == 12) {
-                    args[1] = 1
+                try {
+                    if (args != null && args.size >= 2) {
+                        val id = args[0] as Int
+                        val dm = args[1] as Int
+                        curAppId.set(id)
+                        CarDiag.append("d.X 进入 appId=$id dm=$dm")
+                        if (id == 12 && dm != 1) {
+                            args[1] = 1
+                            CarDiag.append("d.X appId=12 强制 dm $dm->1（横屏全屏）")
+                        }
+                    }
+                    chain.proceed()
+                } finally {
+                    curAppId.remove()
+                }
+            }
+            CarDiag.append("OK 已挂 d.X(II)（记录+强制单钩子）")
+        } catch (t: Throwable) {
+            try { CarDiag.append("FAIL hook d.X: ${t.message}") } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * v2.7.30：最终显示模式出口兜底。
+     * d.V(I) 是全流程唯一真正落地 DisplayMode 的地方（0=PORTRAIT_WINDOW，3=LANDSCAPE_FULLSCREEN）。
+     * 正在处理 appId==12 时，把最终 mode 强制为 3，兜住上游任何分支差异。
+     */
+    private fun hookFinalDisplayMode(module: XposedModule, cl: ClassLoader) {
+        try {
+            val dCls = cl.loadClass("com.carwith.launcher.surface.d")
+            val v = dCls.getDeclaredMethod("V", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            module.hook(v).intercept { chain ->
+                val args = chain.args
+                if (args != null && args.size >= 1) {
+                    val mode = args[0] as Int
+                    val id = curAppId.get() ?: -1
+                    CarDiag.append("d.V 进入 mode=$mode（curAppId=$id）")
+                    if (id == 12 && mode != 3) {
+                        args[0] = 3
+                        CarDiag.append("d.V appId=12 强制 mode $mode->3（横屏全屏）")
+                    }
                 }
                 chain.proceed()
             }
-        } catch (_: Throwable) {
+            CarDiag.append("OK 已挂 d.V(I)（最终模式兜底）")
+        } catch (t: Throwable) {
+            try { CarDiag.append("FAIL hook d.V: ${t.message}") } catch (_: Throwable) {}
         }
     }
 

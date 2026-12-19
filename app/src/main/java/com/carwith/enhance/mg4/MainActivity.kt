@@ -367,6 +367,7 @@ private fun MainPage(
 
 /** 可能出现的诊断日志目录，按优先级排列（车机端 CarDiag.resolveFile 同序） */
 private val DIAG_DIRS = listOf(
+    "/storage/emulated/0/Download/MG4车机相关/车机日志",
     "/storage/emulated/0/Android/data/com.miui.carlink/files",
     "/data/data/com.miui.carlink/files",
     "/data/local/tmp"
