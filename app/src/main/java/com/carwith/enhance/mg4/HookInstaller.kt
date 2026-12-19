@@ -617,7 +617,7 @@ object HookInstaller {
     //   sendAppList() 把它塞进 GetAppListResponse 推给车机
     //   FWW.G(II) 是车机点应用的入口；d.X(II) 是最终出窗口/全屏的出口
     private fun hookDiag(module: XposedModule, cl: ClassLoader) {
-        CarDiag.append("=== 诊断开始（v2.7.31，记录+改参）===")
+        CarDiag.append("=== 诊断开始（v2.7.32，d.X改参驱动全屏）===")
 
         // ---- ① 应用列表上报内容 ----
         try {
@@ -748,15 +748,16 @@ object HookInstaller {
         hookFinalDisplayMode(module, cl)
     }
 
-    // 最近一次进入 d.X 的 appId。d.V 常在其后约 1 秒、可能在别的线程被调用，
-    // 所以用 @Volatile 全局值传递，不能用 ThreadLocal（v2.7.30 实测 ThreadLocal 在 d.V 处读到 -1）。
+    // 最近一次进入 d.X 的 appId（仅日志用）。
     @Volatile
     private var lastAppId: Int = -1
 
     /**
-     * v2.7.31：唯一一处 d.X(II) 钩子——只记录 + 记下最后 appId，不改参数（改参数统一在 d.V 做）。
-     * 实测（v2.7.30 日志）：chain.args 只读，直接 args[1]=1 会抛异常、整段被跳过，
-     * 所以参数修改必须走 chain.proceed(Object[])（libxposed 官方做法）。
+     * v2.7.32：唯一一处 d.X(II) 钩子。
+     * 真因：只强改 d.V 的 mode 只换了枚举、没动虚拟屏尺寸，所以窗口变大但画面被拉伸成小窗放大。
+     * 正确做法：让 d.X 以 displayMode=1 进入（原生全屏分支），这样
+     * PrivacyWindDispController.H(1)、CastController.setCurDisplayMode(1) 与 VD metrics 全部按全屏跑。
+     * chain.args 只读，必须用 chain.proceed(Object[]) 传新参数。
      */
     private fun hookPrivacyWindDisplayMode(module: XposedModule, cl: ClassLoader) {
         try {
@@ -765,29 +766,26 @@ object HookInstaller {
                 "X", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
             ).also { it.isAccessible = true }
             module.hook(x).intercept { chain ->
-                try {
-                    val a = chain.args
-                    if (a != null && a.size >= 2) {
-                        val id = a[0] as Int
-                        val dm = a[1] as Int
-                        lastAppId = id
-                        CarDiag.append("d.X 进入 appId=" + id + " dm=" + dm)
+                val a = chain.args
+                if (a != null && a.size >= 2) {
+                    val id = a[0] as Int
+                    val dm = a[1] as Int
+                    lastAppId = id
+                    CarDiag.append("d.X 进入 appId=" + id + " dm=" + dm)
+                    if (id == 12 && dm == 0) {
+                        CarDiag.append("d.X appId=12 改参 dm 0->1（原生全屏分支）")
+                        return@intercept chain.proceed(arrayOf<Any?>(id, 1))
                     }
-                } catch (t: Throwable) {
-                    try { CarDiag.append("d.X 记录异常: " + t.message) } catch (_: Throwable) {}
                 }
                 chain.proceed()
             }
-            CarDiag.append("OK 已挂 d.X(II)（只记录）")
+            CarDiag.append("OK 已挂 d.X(II)（12→全屏）")
         } catch (t: Throwable) {
             try { CarDiag.append("FAIL hook d.X: " + t.message) } catch (_: Throwable) {}
         }
     }
 
-    /**
-     * v2.7.31：最终显示模式出口，参数修改在这里做（用 proceed(Object[]) 传新参数）。
-     * 实测 appId=12 的 d.V 确实以 mode=0 被调用；此处在 lastAppId==12 时改为 3（LANDSCAPE_FULLSCREEN）。
-     */
+    /** v2.7.32：d.V 只做观察记录，不再强制改参（全屏由 d.X 改参驱动）。 */
     private fun hookFinalDisplayMode(module: XposedModule, cl: ClassLoader) {
         try {
             val dCls = cl.loadClass("com.carwith.launcher.surface.d")
@@ -795,17 +793,11 @@ object HookInstaller {
             module.hook(v).intercept { chain ->
                 val a = chain.args
                 if (a != null && a.size >= 1) {
-                    val mode = a[0] as Int
-                    val id = lastAppId
-                    CarDiag.append("d.V 进入 mode=" + mode + "（lastAppId=" + id + "）")
-                    if (id == 12 && mode == 0) {
-                        CarDiag.append("d.V appId=12 强制 mode " + mode + "->3（横屏全屏）")
-                        return@intercept chain.proceed(arrayOf<Any?>(3))
-                    }
+                    CarDiag.append("d.V 进入 mode=" + (a[0] as Int) + "（lastAppId=" + lastAppId + "）")
                 }
                 chain.proceed()
             }
-            CarDiag.append("OK 已挂 d.V(I)（最终模式兜底/改参）")
+            CarDiag.append("OK 已挂 d.V(I)（观察）")
         } catch (t: Throwable) {
             try { CarDiag.append("FAIL hook d.V: " + t.message) } catch (_: Throwable) {}
         }

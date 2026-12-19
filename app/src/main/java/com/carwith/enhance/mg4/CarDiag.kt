@@ -56,7 +56,7 @@ object CarDiag {
         val target = resolveFile()
         file = target
         val header = buildString {
-            appendLine("================ CarWith-MG4 诊断日志 v2.7.31 ================")
+            appendLine("================ CarWith-MG4 诊断日志 v2.7.32 ================")
             appendLine("生成时间: ${fmt.format(Date())}")
             appendLine("进程: ${android.os.Process.myPid()}")
             append("日志文件: ${target.absolutePath}")
