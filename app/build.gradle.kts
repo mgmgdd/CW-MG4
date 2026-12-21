@@ -18,8 +18,8 @@ android {
         applicationId = "com.carwith.enhance.mg4"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "2.7.32"
+        versionCode = 40
+        versionName = "2.7.33"
 
         // v2.7.29 诊断：车机端进程（com.miui.carlink）默认拿不到全盘存储，
         // 清单里加了 MANAGE_EXTERNAL_STORAGE（主人给 CarWith 一次「所有文件访问」即可落公共目录）；

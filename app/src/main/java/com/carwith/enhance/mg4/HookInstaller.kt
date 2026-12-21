@@ -617,7 +617,7 @@ object HookInstaller {
     //   sendAppList() 把它塞进 GetAppListResponse 推给车机
     //   FWW.G(II) 是车机点应用的入口；d.X(II) 是最终出窗口/全屏的出口
     private fun hookDiag(module: XposedModule, cl: ClassLoader) {
-        CarDiag.append("=== 诊断开始（v2.7.32，d.X改参驱动全屏）===")
+        CarDiag.append("=== 诊断开始（v2.7.33，d.X改参驱动全屏 + 壁纸重解码）===")
 
         // ---- ① 应用列表上报内容 ----
         try {
@@ -746,6 +746,89 @@ object HookInstaller {
         hookDisplayModeReset(module, cl)
         hookPrivacyWindDisplayMode(module, cl)
         hookFinalDisplayMode(module, cl)
+        hookWallpaperResize(module, cl)
+    }
+
+    // ========== v2.7.33：全屏后壁纸横向拉伸修复 ==========
+    //
+    // 【真因（4.0.23 静态分析 + 两次逆向确认）】
+    // 1) 数据层：f3.c.f(Context, boolean blur, String) = 壁纸解码入口，
+    //    用 q2.v()/q2.t()（当前窗宽高）做 CENTER_CROP 裁剪，再包成 BitmapDrawable。
+    // 2) 渲染层：HomeActivity.F2(Lf3/m) 与 MapPreBg.c(Lf3/m) 都是直接
+    //    view.setBackground(BitmapDrawable)，没设 gravity；
+    //    BitmapDrawable 默认 getGravity()==Gravity.FILL，按 view 尺寸非等比拉伸。
+    // 3) 缺口：小窗→全屏时 q2.d/q2.e 被 PrivacyWindDispController.G/H 更新了，
+    //    但没有任何逻辑触发壁纸重解码。于是全屏 view 上铺着旧的小窗尺寸 bitmap，
+    //    FILL 把它横向拉长 → 肉眼看就是「几间小窗拉伸出来的」。
+    //
+    // 【修法】只挂一个 hook，改数据层不改渲染层：
+    //    监听 q2.U(int)/T(int)（窗宽/窗高写入），前后尺寸一变就触发
+    //    f3.l.A()（内部日志固定是 "handleReload"，走 N(true) 强制重解码）。
+    //    bitmap 尺寸与 view 尺寸对齐后，FILL 退化为等比铺满，拉伸消失。
+    //
+    // 风险控制：
+    // - 只在尺寸「真的变了」时触发，小窗内部重复写同值不触发。
+    // - 重解码走 CarWith 自己的 ExecutorService（异步），不阻塞调用线程。
+    // - 反射失败只打日志，绝不影响原逻辑（q2 的写入照常执行）。
+    @Volatile
+    private var lastWallW: Int = -1
+
+    @Volatile
+    private var lastWallH: Int = -1
+
+    private fun hookWallpaperResize(module: XposedModule, cl: ClassLoader) {
+        try {
+            val q2 = cl.loadClass("com.carwith.common.utils.q2")
+            val setW = q2.getDeclaredMethod("U", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            val setH = q2.getDeclaredMethod("T", Int::class.javaPrimitiveType).also { it.isAccessible = true }
+            val getW = q2.getDeclaredMethod("v").also { it.isAccessible = true }
+            val getH = q2.getDeclaredMethod("t").also { it.isAccessible = true }
+
+            val reloadSlot = arrayOfNulls<Any>(2)
+            fun triggerReload(reason: String) {
+                try {
+                    // 进入 hook 时的「新尺寸」已由 chain.proceed() 写入静态字段，直接读回
+                    val w = (getW.invoke(null) as? Int) ?: return
+                    val h = (getH.invoke(null) as? Int) ?: return
+                    if (w <= 0 || h <= 0) return
+                    if (w == lastWallW && h == lastWallH) return
+                    val ow = lastWallW
+                    val oh = lastWallH
+                    lastWallW = w
+                    lastWallH = h
+                    CarDiag.append("壁纸尺寸变化 $ow x $oh -> $w x $h（$reason）")
+                    // 懒加载 f3.l 单例与方法，避开启动早期类未就绪
+                    var reload = reloadSlot[0]
+                    var inst: Any? = reloadSlot[1]
+                    if (reload == null || inst == null) {
+                        val lm = cl.loadClass("f3.l")
+                        val v = lm.getDeclaredMethod("v").also { it.isAccessible = true }
+                        inst = v.invoke(null) ?: return
+                        reload = inst.javaClass.getDeclaredMethod("A").also { it.isAccessible = true }
+                        reloadSlot[0] = reload
+                        reloadSlot[1] = inst
+                    }
+                    reload.invoke(inst)
+                    CarDiag.append("已触发壁纸重解码（handleReload）")
+                } catch (t: Throwable) {
+                    try { CarDiag.append("壁纸重解码失败: " + t.message) } catch (_: Throwable) {}
+                }
+            }
+
+            module.hook(setW).intercept { chain ->
+                val ret = chain.proceed()
+                triggerReload("q2.U")
+                ret
+            }
+            module.hook(setH).intercept { chain ->
+                val ret = chain.proceed()
+                triggerReload("q2.T")
+                ret
+            }
+            CarDiag.append("OK 已挂 q2.U/T（壁纸尺寸变化重解码）")
+        } catch (t: Throwable) {
+            try { CarDiag.append("FAIL hook q2.U/T: " + t.message) } catch (_: Throwable) {}
+        }
     }
 
     // 最近一次进入 d.X 的 appId（仅日志用）。
