@@ -784,10 +784,12 @@ object HookInstaller {
             val getW = q2.getDeclaredMethod("v").also { it.isAccessible = true }
             val getH = q2.getDeclaredMethod("t").also { it.isAccessible = true }
 
-            val reloadSlot = arrayOfNulls<Any>(2)
+            // slot[0] = f3.l.A()（重解码方法），slot[1] = f3.l 单例；懒加载，避开启动早期类未就绪
+            val slot = arrayOfNulls<Any>(2)
+            val lastFire = java.util.concurrent.atomic.AtomicLong(0L)
+
             fun triggerReload(reason: String) {
                 try {
-                    // 进入 hook 时的「新尺寸」已由 chain.proceed() 写入静态字段，直接读回
                     val w = (getW.invoke(null) as? Int) ?: return
                     val h = (getH.invoke(null) as? Int) ?: return
                     if (w <= 0 || h <= 0) return
@@ -797,18 +799,20 @@ object HookInstaller {
                     lastWallW = w
                     lastWallH = h
                     CarDiag.append("壁纸尺寸变化 $ow x $oh -> $w x $h（$reason）")
-                    // 懒加载 f3.l 单例与方法，避开启动早期类未就绪
-                    var reload = reloadSlot[0]
-                    var inst: Any? = reloadSlot[1]
-                    if (reload == null || inst == null) {
+                    // 节流 500ms：一次尺寸变化 F2 与 MapPreBg 会连打两枪，只放第一枪过去
+                    val now = System.currentTimeMillis()
+                    if (now - lastFire.get() < 500) return
+                    lastFire.set(now)
+                    var m = slot[0] as? Method
+                    if (m == null) {
                         val lm = cl.loadClass("f3.l")
                         val v = lm.getDeclaredMethod("v").also { it.isAccessible = true }
-                        inst = v.invoke(null) ?: return
-                        reload = inst.javaClass.getDeclaredMethod("A").also { it.isAccessible = true }
-                        reloadSlot[0] = reload
-                        reloadSlot[1] = inst
+                        val inst = v.invoke(null) ?: return
+                        m = inst.javaClass.getDeclaredMethod("A").also { it.isAccessible = true }
+                        slot[0] = m
+                        slot[1] = inst
                     }
-                    reload.invoke(inst)
+                    m.invoke(slot[1])
                     CarDiag.append("已触发壁纸重解码（handleReload）")
                 } catch (t: Throwable) {
                     try { CarDiag.append("壁纸重解码失败: " + t.message) } catch (_: Throwable) {}
